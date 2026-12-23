@@ -1,0 +1,11 @@
+runtime: nodejs20
+service: default
+
+env_variables:
+  PORT: "8080"
+  APP_BASE_URL: "https://YOUR_PROJECT_ID.appspot.com"
+  PAYMENT_MODE: "demo"
+  RIDER_KEY: "rider-demo-key"
+
+# Set secrets (GOOGLE_*, MICROSOFT_*, APPLE_*, AUTH0_*, COOKIE_SECURE) via
+# `gcloud app deploy` with a .env or via Secret Manager. Never commit real keys.
