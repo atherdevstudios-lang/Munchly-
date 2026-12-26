@@ -188,47 +188,75 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
   }, [authLoading, user, notify]);
 
-  // Keep one live EventSource for the order the rider tracker is watching.
+  // Poll the order the tracker is watching. Polling works on serverless hosts,
+  // where a long-lived event stream cannot stay open.
   useEffect(() => {
     if (!trackedOrderId) {
       setLiveOrder(null);
       return;
     }
-    const source = new EventSource(`/api/orders/${encodeURIComponent(trackedOrderId)}/track`);
-    source.onmessage = (event) => {
+    let stopped = false;
+    let timer: number | null = null;
+
+    const applySnapshot = (snapshot: TrackSnapshot) => {
+      setLiveOrder(snapshot);
+      setOrders((prev) =>
+        prev.map((order) =>
+          order.id === snapshot.id
+            ? {
+                ...order,
+                status: snapshot.status,
+                etaMinutes: snapshot.etaMinutes,
+                progress: snapshot.progress,
+                riderLat: snapshot.rider.lat,
+                riderLng: snapshot.rider.lng,
+                updatedAt: snapshot.updatedAt,
+              }
+            : order,
+        ),
+      );
+    };
+
+    const poll = async () => {
       try {
-        const snapshot = JSON.parse(event.data) as TrackSnapshot;
-        setLiveOrder(snapshot);
-        setOrders((prev) =>
-          prev.map((order) =>
-            order.id === snapshot.id
-              ? {
-                  ...order,
-                  status: snapshot.status,
-                  etaMinutes: snapshot.etaMinutes,
-                  progress: snapshot.progress,
-                  riderLat: snapshot.rider.lat,
-                  riderLng: snapshot.rider.lng,
-                  updatedAt: snapshot.updatedAt,
-                }
-              : order,
-          ),
-        );
+        const res = await fetch(`/api/orders/${encodeURIComponent(trackedOrderId)}/public`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (stopped) return;
+        if (res.status === 404) {
+          setLiveOrder(null);
+          setTrackedOrderId((current) => (current === trackedOrderId ? null : current));
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as { order?: TrackSnapshot };
+          if (data.order) {
+            applySnapshot(data.order);
+            if (data.order.status === 'delivered') return;
+          }
+        }
       } catch {
-        // Ignore malformed keep-alive frames.
+        // Network hiccup: try again on the next tick.
       }
+      if (!stopped) timer = window.setTimeout(() => void poll(), 3000);
     };
-    const handleNotFound = () => {
-      source.close();
-      setLiveOrder(null);
-      setTrackedOrderId((current) => (current === trackedOrderId ? null : current));
-    };
-    source.addEventListener('notfound', handleNotFound);
+
+    void poll();
     return () => {
-      source.removeEventListener('notfound', handleNotFound);
-      source.close();
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [trackedOrderId]);
+
+  // If the signed-in user has an active order, refresh the list when the page gains focus.
+  useEffect(() => {
+    const onFocus = () => {
+      if (user) void loadOrders();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [loadOrders, user]);
 
   // If the signed-in user has an active order, watch it automatically.
   useEffect(() => {

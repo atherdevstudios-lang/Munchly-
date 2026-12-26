@@ -25,9 +25,7 @@ import {
   getPickupRow,
   haversineKm,
   isOrderStatus,
-  publishOrder,
-  startSimulator,
-  streamOrder,
+  refreshOrder,
 } from './tracking';
 import { computeBill } from '../shared/pricing';
 
@@ -38,6 +36,27 @@ app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
 
+// Express 4 does not catch errors thrown by async handlers. Wrap route handlers
+// so a failed database call reaches the error middleware below.
+type RouteHandler = (req: Request, res: Response, next: NextFunction) => unknown;
+for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
+  const original = app[method].bind(app) as unknown as (path: string, ...handlers: RouteHandler[]) => unknown;
+  (app as unknown as Record<string, unknown>)[method] = (path: string, ...handlers: RouteHandler[]) =>
+    original(
+      path,
+      ...handlers.map((handler) => (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const result = handler(req, res, next);
+          if (result && typeof (result as Promise<unknown>).then === 'function') {
+            (result as Promise<unknown>).catch(next);
+          }
+        } catch (error) {
+          next(error);
+        }
+      }),
+    );
+}
+
 const DIST_DIR = path.join(process.cwd(), 'dist');
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -45,8 +64,8 @@ function cleanText(value: unknown, max = 200): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
-function requireUser(req: Request, res: Response): UserRow | null {
-  const user = getSessionUser(req);
+async function requireUser(req: Request, res: Response): Promise<UserRow | null> {
+  const user = await getSessionUser(req);
   if (!user) {
     res.status(401).json({ error: 'Please sign in to continue.' });
     return null;
@@ -54,12 +73,12 @@ function requireUser(req: Request, res: Response): UserRow | null {
   return user;
 }
 
-function getFullRestaurant(slug: string) {
-  const row = db.prepare('SELECT * FROM restaurants WHERE slug = ?').get(slug) as RestaurantRow | undefined;
+async function getFullRestaurant(slug: string) {
+  const row = (await db.prepare('SELECT * FROM restaurants WHERE slug = ?').get(slug)) as RestaurantRow | undefined;
   if (!row) return null;
-  const items = db
+  const items = (await db
     .prepare('SELECT * FROM menu_items WHERE restaurant_id = ? ORDER BY rowid')
-    .all(row.id) as unknown as MenuItemRow[];
+    .all(row.id)) as unknown as MenuItemRow[];
   return { ...mapRestaurant(row), menu: items.map(mapMenuItem) };
 }
 
@@ -69,13 +88,13 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'munchly', time: new Date().toISOString() });
 });
 
-app.get('/api/restaurants', (req, res) => {
+app.get('/api/restaurants', async (req, res) => {
   const q = cleanText(req.query.q, 80).toLowerCase();
   const cuisine = cleanText(req.query.cuisine, 60);
   const sort = cleanText(req.query.sort, 20);
   const vegOnly = req.query.veg === '1' || req.query.veg === 'true';
 
-  let list = (db.prepare('SELECT * FROM restaurants').all() as unknown as RestaurantRow[]).map(mapRestaurant);
+  let list = ((await db.prepare('SELECT * FROM restaurants').all()) as unknown as RestaurantRow[]).map(mapRestaurant);
 
   if (q) {
     list = list.filter((r) =>
@@ -96,7 +115,7 @@ app.get('/api/restaurants', (req, res) => {
 
   const cuisines = Array.from(
     new Set(
-      (db.prepare('SELECT cuisines FROM restaurants').all() as unknown as { cuisines: string }[]).flatMap((row) =>
+      ((await db.prepare('SELECT cuisines FROM restaurants').all()) as unknown as { cuisines: string }[]).flatMap((row) =>
         parseJson<string[]>(row.cuisines, []),
       ),
     ),
@@ -105,23 +124,23 @@ app.get('/api/restaurants', (req, res) => {
   res.json({ restaurants: list, cuisines });
 });
 
-app.get('/api/restaurants/:slug', (req, res) => {
-  const restaurant = getFullRestaurant(req.params.slug);
+app.get('/api/restaurants/:slug', async (req, res) => {
+  const restaurant = await getFullRestaurant(req.params.slug);
   if (!restaurant) return res.status(404).json({ error: 'Restaurant not found.' });
   return res.json({ restaurant });
 });
 
-app.get('/api/search', (req, res) => {
+app.get('/api/search', async (req, res) => {
   const q = cleanText(req.query.q, 80).toLowerCase();
   if (!q) return res.json({ restaurants: [], dishes: [] });
 
-  const restaurants = (db.prepare('SELECT * FROM restaurants').all() as unknown as RestaurantRow[])
+  const restaurants = ((await db.prepare('SELECT * FROM restaurants').all()) as unknown as RestaurantRow[])
     .map(mapRestaurant)
     .filter((r) => [r.name, r.area, r.tagline, r.cuisines.join(' ')].some((field) => field.toLowerCase().includes(q)))
     .slice(0, 4);
 
   const like = `%${q}%`;
-  const dishRows = db
+  const dishRows = (await db
     .prepare(
       `SELECT m.*, r.name AS restaurant_name, r.slug AS restaurant_slug, r.area AS restaurant_area,
               r.image AS restaurant_image, r.rating AS restaurant_rating, r.delivery_time AS restaurant_delivery_time
@@ -129,20 +148,20 @@ app.get('/api/search', (req, res) => {
        WHERE lower(m.name) LIKE ? OR lower(m.description) LIKE ? OR lower(m.category) LIKE ? OR lower(r.name) LIKE ?
        ORDER BY m.bestseller DESC, m.rating DESC LIMIT 8`,
     )
-    .all(like, like, like, like) as unknown as MenuItemRow[];
+    .all(like, like, like, like)) as unknown as MenuItemRow[];
 
   return res.json({ restaurants, dishes: dishRows.map(mapMenuItem) });
 });
 
-app.get('/api/suggestions', (req, res) => {
-  const user = getSessionUser(req);
-  const dishRows = db
+app.get('/api/suggestions', async (req, res) => {
+  const user = await getSessionUser(req);
+  const dishRows = (await db
     .prepare(
       `SELECT m.*, r.name AS restaurant_name, r.slug AS restaurant_slug, r.area AS restaurant_area,
               r.image AS restaurant_image, r.rating AS restaurant_rating, r.delivery_time AS restaurant_delivery_time
        FROM menu_items m JOIN restaurants r ON r.id = m.restaurant_id`,
     )
-    .all() as unknown as MenuItemRow[];
+    .all()) as unknown as MenuItemRow[];
   const all = dishRows.map((row) => mapMenuItem(row)) as Array<ReturnType<typeof mapMenuItem> & {
     restaurantName: string;
     restaurantSlug: string;
@@ -154,9 +173,9 @@ app.get('/api/suggestions', (req, res) => {
     Number(Boolean(b.bestseller)) - Number(Boolean(a.bestseller)) || b.rating - a.rating;
 
   if (user) {
-    const orders = db
+    const orders = (await db
       .prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 20')
-      .all(user.id) as unknown as OrderRow[];
+      .all(user.id)) as unknown as OrderRow[];
     if (orders.length > 0) {
       const orderedItemIds = new Set<string>();
       const orderedRestaurants = new Set<string>();
@@ -227,32 +246,34 @@ app.post('/api/coupons/validate', (req, res) => {
 
 /* ------------------------------- Favorites ------------------------------- */
 
-function getUserFavorites(userId: string) {
-  const rows = db
+async function getUserFavorites(userId: string) {
+  const rows = (await db
     .prepare('SELECT item_type, ref_id FROM favorites WHERE user_id = ? ORDER BY created_at DESC')
-    .all(userId) as unknown as { item_type: string; ref_id: string }[];
+    .all(userId)) as unknown as { item_type: string; ref_id: string }[];
   return rows.map((f) => ({ itemType: f.item_type, refId: f.ref_id }));
 }
 
-app.get('/api/favorites', (req, res) => {
-  const user = requireUser(req, res);
+app.get('/api/favorites', async (req, res) => {
+  const user = await requireUser(req, res);
   if (!user) return;
-  const favorites = getUserFavorites(user.id);
+  const favorites = await getUserFavorites(user.id);
   const restaurantIds = favorites.filter((f) => f.itemType === 'restaurant').map((f) => f.refId);
   const dishIds = favorites.filter((f) => f.itemType === 'dish').map((f) => f.refId);
 
   const restaurants = restaurantIds.length
-    ? (db.prepare(`SELECT * FROM restaurants WHERE id IN (${restaurantIds.map(() => '?').join(',')})`).all(...restaurantIds) as unknown as RestaurantRow[]).map(mapRestaurant)
+    ? ((await db
+        .prepare(`SELECT * FROM restaurants WHERE id IN (${restaurantIds.map(() => '?').join(',')})`)
+        .all(...restaurantIds)) as unknown as RestaurantRow[]).map(mapRestaurant)
     : [];
   const dishRows = dishIds.length
-    ? (db
+    ? ((await db
         .prepare(
           `SELECT m.*, r.name AS restaurant_name, r.slug AS restaurant_slug, r.area AS restaurant_area,
                   r.image AS restaurant_image, r.rating AS restaurant_rating, r.delivery_time AS restaurant_delivery_time
            FROM menu_items m JOIN restaurants r ON r.id = m.restaurant_id
            WHERE m.id IN (${dishIds.map(() => '?').join(',')})`,
         )
-        .all(...dishIds) as unknown as MenuItemRow[])
+        .all(...dishIds)) as unknown as MenuItemRow[])
     : [];
 
   const orderIndex = (type: string, id: string) => favorites.findIndex((f) => f.itemType === type && f.refId === id);
@@ -261,8 +282,8 @@ app.get('/api/favorites', (req, res) => {
   return res.json({ restaurants, dishes });
 });
 
-app.post('/api/favorites/toggle', (req, res) => {
-  const user = requireUser(req, res);
+app.post('/api/favorites/toggle', async (req, res) => {
+  const user = await requireUser(req, res);
   if (!user) return;
   const itemType = req.body?.itemType;
   const refId = cleanText(req.body?.refId, 80);
@@ -271,33 +292,33 @@ app.post('/api/favorites/toggle', (req, res) => {
   }
   const exists =
     itemType === 'restaurant'
-      ? db.prepare('SELECT id FROM restaurants WHERE id = ?').get(refId)
-      : db.prepare('SELECT id FROM menu_items WHERE id = ?').get(refId);
+      ? await db.prepare('SELECT id FROM restaurants WHERE id = ?').get(refId)
+      : await db.prepare('SELECT id FROM menu_items WHERE id = ?').get(refId);
   if (!exists) return res.status(404).json({ error: 'That item no longer exists.' });
 
-  const existing = db
+  const existing = (await db
     .prepare('SELECT 1 AS found FROM favorites WHERE user_id = ? AND item_type = ? AND ref_id = ?')
-    .get(user.id, itemType, refId) as { found: number } | undefined;
+    .get(user.id, itemType, refId)) as { found: number } | undefined;
 
   let favorited: boolean;
   if (existing) {
-    db.prepare('DELETE FROM favorites WHERE user_id = ? AND item_type = ? AND ref_id = ?').run(user.id, itemType, refId);
+    await db.prepare('DELETE FROM favorites WHERE user_id = ? AND item_type = ? AND ref_id = ?').run(user.id, itemType, refId);
     favorited = false;
   } else {
-    db.prepare('INSERT INTO favorites (user_id, item_type, ref_id, created_at) VALUES (?, ?, ?, ?)').run(
-      user.id, itemType, refId, new Date().toISOString(),
-    );
+    await db
+      .prepare('INSERT INTO favorites (user_id, item_type, ref_id, created_at) VALUES (?, ?, ?, ?)')
+      .run(user.id, itemType, refId, new Date().toISOString());
     favorited = true;
   }
-  return res.json({ favorited, favorites: getUserFavorites(user.id) });
+  return res.json({ favorited, favorites: await getUserFavorites(user.id) });
 });
 
 /* ------------------------------- Addresses ------------------------------- */
 
-function listAddresses(userId: string) {
-  return (db
+async function listAddresses(userId: string) {
+  return ((await db
     .prepare('SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC')
-    .all(userId) as unknown as AddressRow[]).map(mapAddress);
+    .all(userId)) as unknown as AddressRow[]).map(mapAddress);
 }
 
 function approximateCoords(pincode: string) {
@@ -308,14 +329,14 @@ function approximateCoords(pincode: string) {
   };
 }
 
-app.get('/api/addresses', (req, res) => {
-  const user = requireUser(req, res);
+app.get('/api/addresses', async (req, res) => {
+  const user = await requireUser(req, res);
   if (!user) return;
-  res.json({ addresses: listAddresses(user.id) });
+  res.json({ addresses: await listAddresses(user.id) });
 });
 
-app.post('/api/addresses', (req, res) => {
-  const user = requireUser(req, res);
+app.post('/api/addresses', async (req, res) => {
+  const user = await requireUser(req, res);
   if (!user) return;
   const body = req.body ?? {};
   const labelRaw = cleanText(body.label, 20);
@@ -340,35 +361,37 @@ app.post('/api/addresses', (req, res) => {
   const lat = body.lat !== undefined && body.lat !== null && body.lat !== '' && Number.isFinite(latNum) && Math.abs(latNum) <= 90 ? latNum : approx.lat;
   const lng = body.lng !== undefined && body.lng !== null && body.lng !== '' && Number.isFinite(lngNum) && Math.abs(lngNum) <= 180 ? lngNum : approx.lng;
 
-  const existingCount = (db.prepare('SELECT COUNT(*) AS n FROM addresses WHERE user_id = ?').get(user.id) as { n: number }).n;
+  const existingCount = ((await db.prepare('SELECT COUNT(*) AS n FROM addresses WHERE user_id = ?').get(user.id)) as { n: number }).n;
   const wantDefault = Boolean(body.isDefault) || existingCount === 0;
-  if (wantDefault) db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(user.id);
+  if (wantDefault) await db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(user.id);
 
   const id = `addr_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-  db.prepare(
-    `INSERT INTO addresses (id, user_id, label, name, phone, line1, area, city, pincode, lat, lng, is_default, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, user.id, label, name, phoneRaw, line1, area, city, pincode, lat, lng, wantDefault ? 1 : 0, new Date().toISOString());
+  await db
+    .prepare(
+      `INSERT INTO addresses (id, user_id, label, name, phone, line1, area, city, pincode, lat, lng, is_default, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(id, user.id, label, name, phoneRaw, line1, area, city, pincode, lat, lng, wantDefault ? 1 : 0, new Date().toISOString());
 
-  const saved = db.prepare('SELECT * FROM addresses WHERE id = ?').get(id) as unknown as AddressRow;
-  return res.status(201).json({ address: mapAddress(saved), addresses: listAddresses(user.id) });
+  const saved = (await db.prepare('SELECT * FROM addresses WHERE id = ?').get(id)) as unknown as AddressRow;
+  return res.status(201).json({ address: mapAddress(saved), addresses: await listAddresses(user.id) });
 });
 
-app.delete('/api/addresses/:id', (req, res) => {
-  const user = requireUser(req, res);
+app.delete('/api/addresses/:id', async (req, res) => {
+  const user = await requireUser(req, res);
   if (!user) return;
-  const row = db.prepare('SELECT * FROM addresses WHERE id = ? AND user_id = ?').get(req.params.id, user.id) as
+  const row = (await db.prepare('SELECT * FROM addresses WHERE id = ? AND user_id = ?').get(req.params.id, user.id)) as
     | AddressRow
     | undefined;
   if (!row) return res.status(404).json({ error: 'Address not found.' });
-  db.prepare('DELETE FROM addresses WHERE id = ?').run(row.id);
+  await db.prepare('DELETE FROM addresses WHERE id = ?').run(row.id);
   if (row.is_default) {
-    const next = db.prepare('SELECT id FROM addresses WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').get(user.id) as
+    const next = (await db.prepare('SELECT id FROM addresses WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').get(user.id)) as
       | { id: string }
       | undefined;
-    if (next) db.prepare('UPDATE addresses SET is_default = 1 WHERE id = ?').run(next.id);
+    if (next) await db.prepare('UPDATE addresses SET is_default = 1 WHERE id = ?').run(next.id);
   }
-  return res.json({ ok: true, addresses: listAddresses(user.id) });
+  return res.json({ ok: true, addresses: await listAddresses(user.id) });
 });
 
 /* ------------------------------- Payments ------------------------------- */
@@ -433,36 +456,36 @@ function validatePayment(method: string, details: Record<string, unknown> | unde
 
 /* ------------------------------- Orders ------------------------------- */
 
-function listOrdersForUser(userId: string) {
-  const rows = db
+async function listOrdersForUser(userId: string) {
+  const rows = (await db
     .prepare(
       `SELECT o.*, r.slug AS restaurant_slug, r.image AS restaurant_image
        FROM orders o LEFT JOIN restaurants r ON r.id = o.restaurant_id
        WHERE o.user_id = ? ORDER BY o.created_at DESC`,
     )
-    .all(userId) as unknown as OrderRow[];
+    .all(userId)) as unknown as OrderRow[];
   return rows.map(mapOrder);
 }
 
-app.get('/api/orders', (req, res) => {
-  const user = requireUser(req, res);
+app.get('/api/orders', async (req, res) => {
+  const user = await requireUser(req, res);
   if (!user) return;
-  res.json({ orders: listOrdersForUser(user.id) });
+  res.json({ orders: await listOrdersForUser(user.id) });
 });
 
-app.post('/api/orders', (req, res) => {
-  const user = requireUser(req, res);
+app.post('/api/orders', async (req, res) => {
+  const user = await requireUser(req, res);
   if (!user) return;
   const body = req.body ?? {};
   const restaurantId = cleanText(body.restaurantId, 80);
-  const restaurant = db.prepare('SELECT * FROM restaurants WHERE id = ?').get(restaurantId) as RestaurantRow | undefined;
+  const restaurant = (await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(restaurantId)) as RestaurantRow | undefined;
   if (!restaurant) return res.status(400).json({ error: 'Restaurant not found.' });
 
   const requestedItems = Array.isArray(body.items) ? body.items : [];
   if (requestedItems.length === 0) return res.status(400).json({ error: 'Your cart is empty.' });
   if (requestedItems.length > 40) return res.status(400).json({ error: 'Too many items in one order.' });
 
-  const menuRows = db.prepare('SELECT * FROM menu_items WHERE restaurant_id = ?').all(restaurant.id) as unknown as MenuItemRow[];
+  const menuRows = (await db.prepare('SELECT * FROM menu_items WHERE restaurant_id = ?').all(restaurant.id)) as unknown as MenuItemRow[];
   const menuMap = new Map(menuRows.map((m) => [m.id, m]));
   const merged = new Map<string, number>();
   for (const raw of requestedItems) {
@@ -484,7 +507,7 @@ app.post('/api/orders', (req, res) => {
   if (couponInput && bill.couponError) return res.status(400).json({ error: bill.couponError });
 
   const addressId = cleanText(body.addressId, 80);
-  const address = db.prepare('SELECT * FROM addresses WHERE id = ? AND user_id = ?').get(addressId, user.id) as
+  const address = (await db.prepare('SELECT * FROM addresses WHERE id = ? AND user_id = ?').get(addressId, user.id)) as
     | AddressRow
     | undefined;
   if (!address) return res.status(400).json({ error: 'Choose a delivery address.' });
@@ -526,29 +549,30 @@ app.post('/api/orders', (req, res) => {
     lng: destLng,
   };
 
-  db.prepare(
-    `INSERT INTO orders (
-      id, user_id, restaurant_id, restaurant_name, items_json, subtotal, delivery_fee, platform_fee, gst, discount, total,
-      coupon, address_json, payment_method, payment_status, payment_detail, status, eta_minutes,
-      rider_name, rider_phone, rider_token, rider_lat, rider_lng, dest_lat, dest_lng, progress, tracking_mode, is_demo,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, 0, 'auto', 0, ?, ?)`,
-  ).run(
-    orderId, user.id, restaurant.id, restaurant.name, JSON.stringify(items), bill.subtotal, bill.deliveryFee, bill.platformFee,
-    bill.gst, bill.discount, bill.total, bill.coupon?.code ?? null, JSON.stringify(addressSnapshot), paymentMethod,
-    payment.status, payment.detail, restaurant.delivery_time, rider.name, rider.phone, randomBytes(18).toString('hex'),
-    restaurant.lat, restaurant.lng, destLat, destLng, now, now,
-  );
+  await db
+    .prepare(
+      `INSERT INTO orders (
+        id, user_id, restaurant_id, restaurant_name, items_json, subtotal, delivery_fee, platform_fee, gst, discount, total,
+        coupon, address_json, payment_method, payment_status, payment_detail, status, eta_minutes,
+        rider_name, rider_phone, rider_token, rider_lat, rider_lng, dest_lat, dest_lng, progress, tracking_mode, is_demo,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, 0, 'auto', 0, ?, ?)`,
+    )
+    .run(
+      orderId, user.id, restaurant.id, restaurant.name, JSON.stringify(items), bill.subtotal, bill.deliveryFee, bill.platformFee,
+      bill.gst, bill.discount, bill.total, bill.coupon?.code ?? null, JSON.stringify(addressSnapshot), paymentMethod,
+      payment.status, payment.detail, restaurant.delivery_time, rider.name, rider.phone, randomBytes(18).toString('hex'),
+      restaurant.lat, restaurant.lng, destLat, destLng, now, now,
+    );
 
-  const row = getOrderRow(orderId)!;
-  publishOrder(orderId);
+  const row = (await getOrderRow(orderId))!;
   return res.status(201).json({ order: mapOrder(row) });
 });
 
-app.post('/api/orders/demo', (_req, res) => {
-  const restaurant = db.prepare('SELECT * FROM restaurants WHERE id = ?').get('r-dosa') as RestaurantRow | undefined;
+app.post('/api/orders/demo', async (_req, res) => {
+  const restaurant = (await db.prepare('SELECT * FROM restaurants WHERE id = ?').get('r-dosa')) as RestaurantRow | undefined;
   if (!restaurant) return res.status(500).json({ error: 'Demo kitchen is unavailable.' });
-  const menuRows = db.prepare("SELECT * FROM menu_items WHERE id IN ('dosa-masala', 'dosa-filter-coffee')").all() as unknown as MenuItemRow[];
+  const menuRows = (await db.prepare("SELECT * FROM menu_items WHERE id IN ('dosa-masala', 'dosa-filter-coffee')").all()) as unknown as MenuItemRow[];
   const items: OrderItemSnapshot[] = ['dosa-masala', 'dosa-filter-coffee'].map((id) => {
     const row = menuRows.find((m) => m.id === id)!;
     return { id: row.id, name: row.name, price: row.price, image: row.image, isVeg: Boolean(row.is_veg), qty: 1 };
@@ -567,31 +591,37 @@ app.post('/api/orders/demo', (_req, res) => {
   };
   const now = new Date().toISOString();
   const orderId = `ord_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
-  db.prepare(
-    `INSERT INTO orders (
-      id, user_id, restaurant_id, restaurant_name, items_json, subtotal, delivery_fee, platform_fee, gst, discount, total,
-      coupon, address_json, payment_method, payment_status, payment_detail, status, eta_minutes,
-      rider_name, rider_phone, rider_token, rider_lat, rider_lng, dest_lat, dest_lng, progress, tracking_mode, is_demo,
-      created_at, updated_at
-    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, 'cod', 'pending', 'Cash on delivery', 'confirmed', 12,
-      'Arjun Mehta', '+91 98765 43210', ?, ?, ?, ?, ?, 0, 'auto', 1, ?, ?)`,
-  ).run(
-    orderId, restaurant.id, restaurant.name, JSON.stringify(items), bill.subtotal, bill.deliveryFee, bill.platformFee, bill.gst,
-    bill.total, JSON.stringify(destination), randomBytes(18).toString('hex'), restaurant.lat, restaurant.lng,
-    destination.lat, destination.lng, now, now,
-  );
-  const row = getOrderRow(orderId)!;
-  return res.status(201).json({ order: mapOrder(row), tracking: buildOrderSnapshot(row) });
+  await db
+    .prepare(
+      `INSERT INTO orders (
+        id, user_id, restaurant_id, restaurant_name, items_json, subtotal, delivery_fee, platform_fee, gst, discount, total,
+        coupon, address_json, payment_method, payment_status, payment_detail, status, eta_minutes,
+        rider_name, rider_phone, rider_token, rider_lat, rider_lng, dest_lat, dest_lng, progress, tracking_mode, is_demo,
+        created_at, updated_at
+      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, 'cod', 'pending', 'Cash on delivery', 'confirmed', 12,
+        'Arjun Mehta', '+91 98765 43210', ?, ?, ?, ?, ?, 0, 'auto', 1, ?, ?)`,
+    )
+    .run(
+      orderId, restaurant.id, restaurant.name, JSON.stringify(items), bill.subtotal, bill.deliveryFee, bill.platformFee, bill.gst,
+      bill.total, JSON.stringify(destination), randomBytes(18).toString('hex'), restaurant.lat, restaurant.lng,
+      destination.lat, destination.lng, now, now,
+    );
+  const row = (await getOrderRow(orderId))!;
+  return res.status(201).json({ order: mapOrder(row), tracking: await buildOrderSnapshot(row) });
 });
 
-app.get('/api/orders/:id/public', (req, res) => {
-  const row = getOrderRow(req.params.id);
+app.get('/api/orders/:id/public', async (req, res) => {
+  const row = await refreshOrder(req.params.id);
   if (!row) return res.status(404).json({ error: 'Order not found.' });
-  return res.json({ order: buildOrderSnapshot(row) });
+  return res.json({ order: await buildOrderSnapshot(row) });
 });
 
-app.get('/api/orders/:id/track', (req, res) => {
-  streamOrder(req.params.id, res, req);
+// The browser polls this endpoint for live updates. It used to be an event stream,
+// but polling survives serverless hosts where a request cannot stay open for long.
+app.get('/api/orders/:id/track', async (req, res) => {
+  const row = await refreshOrder(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Order not found.' });
+  return res.json({ order: await buildOrderSnapshot(row) });
 });
 
 /* ------------------------------- Rider API ------------------------------- */
@@ -605,21 +635,21 @@ function riderTokenValid(req: Request, row: OrderRow) {
   return token.length > 0 && token === row.rider_token;
 }
 
-app.get('/api/rider/orders', (req, res) => {
+app.get('/api/rider/orders', async (req, res) => {
   const key = cleanText(req.query.key, 100) || req.header('x-rider-key') || '';
   if (key !== getRiderKey()) return res.status(401).json({ error: 'Invalid rider access key.' });
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT o.*, r.lat AS restaurant_lat, r.lng AS restaurant_lng, r.slug AS restaurant_slug, r.image AS restaurant_image
        FROM orders o LEFT JOIN restaurants r ON r.id = o.restaurant_id
        WHERE o.status != 'delivered' ORDER BY o.created_at DESC LIMIT 30`,
     )
-    .all() as unknown as OrderRow[];
+    .all()) as unknown as OrderRow[];
   return res.json({ orders: rows.map(mapRiderAssignment) });
 });
 
-app.post('/api/rider/orders/:id/location', (req, res) => {
-  const row = getOrderRow(req.params.id);
+app.post('/api/rider/orders/:id/location', async (req, res) => {
+  const row = await getOrderRow(req.params.id);
   if (!row) return res.status(404).json({ error: 'Order not found.' });
   if (!riderTokenValid(req, row)) return res.status(403).json({ error: 'Invalid rider token for this order.' });
 
@@ -629,34 +659,37 @@ app.post('/api/rider/orders/:id/location', (req, res) => {
     return res.status(400).json({ error: 'Send a valid latitude and longitude.' });
   }
   const requestedStatus = isOrderStatus(req.body?.status) ? req.body.status : null;
-  const pickup = getPickupRow(row.restaurant_id);
+  const pickup = await getPickupRow(row.restaurant_id);
   const totalKm = Math.max(0.05, haversineKm(pickup?.lat ?? row.rider_lat, pickup?.lng ?? row.rider_lng, row.dest_lat, row.dest_lng));
   const remainingKm = haversineKm(lat, lng, row.dest_lat, row.dest_lng);
   const now = new Date().toISOString();
 
   if (requestedStatus === 'delivered' || row.status === 'delivered') {
-    db.prepare(
-      `UPDATE orders SET status = 'delivered', progress = 100, eta_minutes = 0, rider_lat = dest_lat, rider_lng = dest_lng,
-       tracking_mode = 'rider', updated_at = ? WHERE id = ?`,
-    ).run(now, row.id);
+    await db
+      .prepare(
+        `UPDATE orders SET status = 'delivered', progress = 100, eta_minutes = 0, rider_lat = dest_lat, rider_lng = dest_lng,
+         tracking_mode = 'rider', updated_at = ? WHERE id = ?`,
+      )
+      .run(now, row.id);
   } else {
     const progress = Math.max(0, Math.min(99, Math.round((1 - Math.min(1, remainingKm / totalKm)) * 100)));
     let status = requestedStatus ?? row.status;
     if (!requestedStatus && (status === 'confirmed' || status === 'preparing')) status = 'picked_up';
     if (status === 'picked_up' && progress >= 20) status = 'on_the_way';
     const eta = Math.max(1, Math.ceil(remainingKm / 0.32));
-    db.prepare(
-      `UPDATE orders SET status = ?, progress = ?, eta_minutes = ?, rider_lat = ?, rider_lng = ?,
-       tracking_mode = 'rider', updated_at = ? WHERE id = ?`,
-    ).run(status, progress, eta, lat, lng, now, row.id);
+    await db
+      .prepare(
+        `UPDATE orders SET status = ?, progress = ?, eta_minutes = ?, rider_lat = ?, rider_lng = ?,
+         tracking_mode = 'rider', updated_at = ? WHERE id = ?`,
+      )
+      .run(status, progress, eta, lat, lng, now, row.id);
   }
-  publishOrder(row.id);
-  const updated = getOrderRow(row.id)!;
-  return res.json({ ok: true, tracking: buildOrderSnapshot(updated) });
+  const updated = (await getOrderRow(row.id))!;
+  return res.json({ ok: true, tracking: await buildOrderSnapshot(updated) });
 });
 
-app.post('/api/rider/orders/:id/status', (req, res) => {
-  const row = getOrderRow(req.params.id);
+app.post('/api/rider/orders/:id/status', async (req, res) => {
+  const row = await getOrderRow(req.params.id);
   if (!row) return res.status(404).json({ error: 'Order not found.' });
   if (!riderTokenValid(req, row)) return res.status(403).json({ error: 'Invalid rider token for this order.' });
   const status = req.body?.status;
@@ -664,12 +697,14 @@ app.post('/api/rider/orders/:id/status', (req, res) => {
   const now = new Date().toISOString();
 
   if (status === 'delivered') {
-    db.prepare(
-      `UPDATE orders SET status = 'delivered', progress = 100, eta_minutes = 0, rider_lat = dest_lat, rider_lng = dest_lng,
-       tracking_mode = 'rider', updated_at = ? WHERE id = ?`,
-    ).run(now, row.id);
+    await db
+      .prepare(
+        `UPDATE orders SET status = 'delivered', progress = 100, eta_minutes = 0, rider_lat = dest_lat, rider_lng = dest_lng,
+         tracking_mode = 'rider', updated_at = ? WHERE id = ?`,
+      )
+      .run(now, row.id);
   } else {
-    const pickup = getPickupRow(row.restaurant_id);
+    const pickup = await getPickupRow(row.restaurant_id);
     let lat = row.rider_lat;
     let lng = row.rider_lng;
     let progress = row.progress;
@@ -683,14 +718,15 @@ app.post('/api/rider/orders/:id/status', (req, res) => {
       const remainingKm = haversineKm(lat, lng, row.dest_lat, row.dest_lng);
       eta = Math.max(1, Math.ceil(remainingKm / 0.32));
     }
-    db.prepare(
-      `UPDATE orders SET status = ?, progress = ?, eta_minutes = ?, rider_lat = ?, rider_lng = ?,
-       tracking_mode = 'rider', updated_at = ? WHERE id = ?`,
-    ).run(status, progress, eta, lat, lng, now, row.id);
+    await db
+      .prepare(
+        `UPDATE orders SET status = ?, progress = ?, eta_minutes = ?, rider_lat = ?, rider_lng = ?,
+         tracking_mode = 'rider', updated_at = ? WHERE id = ?`,
+      )
+      .run(status, progress, eta, lat, lng, now, row.id);
   }
-  publishOrder(row.id);
-  const updated = getOrderRow(row.id)!;
-  return res.json({ ok: true, tracking: buildOrderSnapshot(updated) });
+  const updated = (await getOrderRow(row.id))!;
+  return res.json({ ok: true, tracking: await buildOrderSnapshot(updated) });
 });
 
 /* ------------------------------- Auth & static ------------------------------- */
@@ -717,7 +753,12 @@ app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
   return res.status(500).send('Something went wrong.');
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[munchly] Server running on http://0.0.0.0:${PORT}`);
-  startSimulator();
-});
+// On Vercel the app is exported as a serverless function (api/index.ts).
+// Locally, start the HTTP server as usual.
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[munchly] Server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+export default app;

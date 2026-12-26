@@ -13,6 +13,7 @@
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.2.8",
     "@fontsource-variable/plus-jakarta-sans": "^5.2.8",
+    "@libsql/client": "^0.18.0",
     "cookie-parser": "^1.4.7",
     "express": "^4.21.2",
     "leaflet": "^1.9.4",

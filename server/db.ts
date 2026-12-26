@@ -1,15 +1,55 @@
-import { DatabaseSync } from 'node:sqlite';
+import { createClient } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
-const dataDir = path.join(process.cwd(), 'data');
-mkdirSync(dataDir, { recursive: true });
+// Use a hosted Turso database when TURSO_DATABASE_URL is set (production / Vercel).
+// Otherwise fall back to a local SQLite file for development.
+const remoteUrl = (process.env.TURSO_DATABASE_URL || '').trim();
+const localPath = process.env.DB_PATH || path.join(process.cwd(), 'data', 'munchly.db');
 
-export const db = new DatabaseSync(process.env.DB_PATH || path.join(dataDir, 'munchly.db'));
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+if (!remoteUrl) mkdirSync(path.dirname(localPath), { recursive: true });
 
-db.exec(`
+const client = remoteUrl
+  ? createClient({ url: remoteUrl, authToken: (process.env.TURSO_AUTH_TOKEN || '').trim() || undefined })
+  : createClient({ url: `file:${localPath}` });
+
+let ready: Promise<void>;
+
+async function runSql(sql: string, args: unknown[]) {
+  await ready;
+  return client.execute({ sql, args: args as any[] });
+}
+
+class Statement {
+  private readonly sql: string;
+
+  constructor(sql: string) {
+    this.sql = sql;
+  }
+
+  async get(...args: unknown[]): Promise<unknown> {
+    const result = await runSql(this.sql, args);
+    return result.rows[0];
+  }
+
+  async all(...args: unknown[]): Promise<unknown[]> {
+    const result = await runSql(this.sql, args);
+    return Array.from(result.rows) as unknown[];
+  }
+
+  async run(...args: unknown[]): Promise<void> {
+    await runSql(this.sql, args);
+  }
+}
+
+// Same shape as before (prepare(sql).get/all/run), but every call returns a Promise.
+export const db = {
+  prepare(sql: string) {
+    return new Statement(sql);
+  },
+};
+
+const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -122,7 +162,14 @@ db.exec(`
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
-`);
+
+  CREATE TABLE IF NOT EXISTS oauth_states (
+    state TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    return_to TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+`;
 
 interface SeedItem {
   id: string;
@@ -378,35 +425,56 @@ const RESTAURANTS: SeedRestaurant[] = [
   },
 ];
 
-function seedCatalog() {
-  const count = (db.prepare('SELECT COUNT(*) AS n FROM restaurants').get() as { n: number }).n;
+async function seedCatalog() {
+  const countResult = await client.execute('SELECT COUNT(*) AS n FROM restaurants');
+  const count = Number((countResult.rows[0] as unknown as { n: number } | undefined)?.n ?? 0);
   if (count > 0) return;
 
-  const insertRestaurant = db.prepare(`
-    INSERT INTO restaurants (id, slug, name, tagline, cuisines, area, city, rating, rating_count, delivery_time, distance_km, price_for_two, image, offer, featured, veg, lat, lng)
+  const insertRestaurant = `
+    INSERT OR IGNORE INTO restaurants (id, slug, name, tagline, cuisines, area, city, rating, rating_count, delivery_time, distance_km, price_for_two, image, offer, featured, veg, lat, lng)
     VALUES (?, ?, ?, ?, ?, ?, 'Bengaluru', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertItem = db.prepare(`
-    INSERT INTO menu_items (id, restaurant_id, name, description, price, image, category, is_veg, bestseller, rating, calories, serves)
+  `;
+  const insertItem = `
+    INSERT OR IGNORE INTO menu_items (id, restaurant_id, name, description, price, image, category, is_veg, bestseller, rating, calories, serves)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  `;
 
+  const statements: Array<{ sql: string; args: Array<string | number> }> = [];
   for (const r of RESTAURANTS) {
-    insertRestaurant.run(
-      r.id, r.slug, r.name, r.tagline, JSON.stringify(r.cuisines), r.area, r.rating, r.ratingCount,
-      r.deliveryTime, r.distanceKm, r.priceForTwo, r.image, r.offer, r.featured ? 1 : 0, r.veg ? 1 : 0, r.lat, r.lng,
-    );
+    statements.push({
+      sql: insertRestaurant,
+      args: [
+        r.id, r.slug, r.name, r.tagline, JSON.stringify(r.cuisines), r.area, r.rating, r.ratingCount,
+        r.deliveryTime, r.distanceKm, r.priceForTwo, r.image, r.offer, r.featured ? 1 : 0, r.veg ? 1 : 0, r.lat, r.lng,
+      ],
+    });
     for (const item of r.menu) {
-      insertItem.run(
-        item.id, r.id, item.name, item.description, item.price, item.image, item.category,
-        item.veg ? 1 : 0, item.bestseller ? 1 : 0, item.rating, item.calories, item.serves ?? 1,
-      );
+      statements.push({
+        sql: insertItem,
+        args: [
+          item.id, r.id, item.name, item.description, item.price, item.image, item.category,
+          item.veg ? 1 : 0, item.bestseller ? 1 : 0, item.rating, item.calories, item.serves ?? 1,
+        ],
+      });
     }
   }
+  await client.batch(statements, 'write');
   console.log(`[db] Seeded ${RESTAURANTS.length} restaurants and ${RESTAURANTS.reduce((n, r) => n + r.menu.length, 0)} dishes.`);
 }
 
-seedCatalog();
+// Create tables and seed the catalog once per server process (or cold start).
+ready = (async () => {
+  try {
+    await client.execute('PRAGMA foreign_keys = ON;');
+  } catch {
+    // Remote libSQL endpoints may not keep session pragmas. Safe to skip.
+  }
+  await client.executeMultiple(SCHEMA);
+  await seedCatalog();
+})().catch((error) => {
+  console.error('[db] init failed:', error instanceof Error ? error.message : error);
+  throw error;
+});
 
 export function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value !== 'string') return fallback;

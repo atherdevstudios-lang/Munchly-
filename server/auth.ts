@@ -7,7 +7,6 @@ import { computeBill } from '../shared/pricing';
 export const SESSION_COOKIE = 'munchly_session';
 type ProviderName = 'google' | 'microsoft' | 'apple';
 type OAuthState = { provider: ProviderName; returnTo: string; createdAt: number };
-const oauthStates = new Map<string, OAuthState>();
 
 const DEMO_PROFILES: Record<ProviderName, { name: string; email: string; phone: string }> = {
   google: { name: 'Aarav Sharma', email: 'aarav.sharma@munchly.demo', phone: '9876543210' },
@@ -17,6 +16,28 @@ const DEMO_PROFILES: Record<ProviderName, { name: string; email: string; phone: 
 
 function isProvider(value: unknown): value is ProviderName {
   return value === 'google' || value === 'microsoft' || value === 'apple';
+}
+
+// OAuth state is kept in the database instead of memory, because a serverless
+// host can run the sign-in start and the callback on different instances.
+async function saveOAuthState(state: string, provider: ProviderName, returnTo: string) {
+  const now = Date.now();
+  await db
+    .prepare('DELETE FROM oauth_states WHERE created_at < ?')
+    .run(new Date(now - 10 * 60 * 1000).toISOString());
+  await db
+    .prepare('INSERT INTO oauth_states (state, provider, return_to, created_at) VALUES (?, ?, ?, ?)')
+    .run(state, provider, returnTo, new Date(now).toISOString());
+}
+
+async function takeOAuthState(state: string): Promise<OAuthState | null> {
+  if (!state) return null;
+  const row = (await db.prepare('SELECT * FROM oauth_states WHERE state = ?').get(state)) as
+    | { state: string; provider: string; return_to: string; created_at: string }
+    | undefined;
+  if (!row) return null;
+  await db.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);
+  return { provider: row.provider as ProviderName, returnTo: row.return_to, createdAt: Date.parse(row.created_at) || 0 };
 }
 
 function cleanEnv(name: string) {
@@ -47,24 +68,24 @@ function getBaseUrl(req: Request) {
   return `${req.protocol}://${req.get('host')}`;
 }
 
-function getSessionUser(req: Request): UserRow | null {
+async function getSessionUser(req: Request): Promise<UserRow | null> {
   const sid = req.cookies?.[SESSION_COOKIE] as string | undefined;
   if (!sid) return null;
-  const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sid) as
+  const session = (await db.prepare('SELECT * FROM sessions WHERE id = ?').get(sid)) as
     | { id: string; user_id: string; expires_at: string }
     | undefined;
   if (!session) return null;
   if (new Date(session.expires_at).getTime() < Date.now()) {
-    db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
+    await db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
     return null;
   }
-  return (db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id) as UserRow | undefined) ?? null;
+  return ((await db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id)) as UserRow | undefined) ?? null;
 }
 
-function createSession(res: Response, userId: string) {
+async function createSession(res: Response, userId: string) {
   const sid = randomBytes(36).toString('hex');
   const expires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-  db.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').run(sid, userId, expires.toISOString());
+  await db.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').run(sid, userId, expires.toISOString());
   res.cookie(SESSION_COOKIE, sid, {
     httpOnly: true,
     sameSite: 'lax',
@@ -74,26 +95,28 @@ function createSession(res: Response, userId: string) {
   });
 }
 
-function getUserFavorites(userId: string) {
-  const rows = db
+async function getUserFavorites(userId: string) {
+  const rows = (await db
     .prepare('SELECT item_type, ref_id FROM favorites WHERE user_id = ? ORDER BY created_at DESC')
-    .all(userId) as unknown as { item_type: string; ref_id: string }[];
+    .all(userId)) as unknown as { item_type: string; ref_id: string }[];
   return rows.map((f) => ({ itemType: f.item_type, refId: f.ref_id }));
 }
 
-function addDefaultAddress(user: UserRow, phone: string): AddressRow {
+async function addDefaultAddress(user: UserRow, phone: string): Promise<AddressRow> {
   const id = `addr_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-  db.prepare(
-    `INSERT INTO addresses (id, user_id, label, name, phone, line1, area, city, pincode, lat, lng, is_default, created_at)
-     VALUES (?, ?, 'Home', ?, ?, '42, 12th Main Road', 'Indiranagar', 'Bengaluru', '560038', 12.9789, 77.6352, 1, ?)`,
-  ).run(id, user.id, user.name, phone, new Date().toISOString());
-  return db.prepare('SELECT * FROM addresses WHERE id = ?').get(id) as unknown as AddressRow;
+  await db
+    .prepare(
+      `INSERT INTO addresses (id, user_id, label, name, phone, line1, area, city, pincode, lat, lng, is_default, created_at)
+       VALUES (?, ?, 'Home', ?, ?, '42, 12th Main Road', 'Indiranagar', 'Bengaluru', '560038', 12.9789, 77.6352, 1, ?)`,
+    )
+    .run(id, user.id, user.name, phone, new Date().toISOString());
+  return (await db.prepare('SELECT * FROM addresses WHERE id = ?').get(id)) as unknown as AddressRow;
 }
 
-function seedWelcomeOrder(user: UserRow, address: AddressRow) {
+async function seedWelcomeOrder(user: UserRow, address: AddressRow) {
   const ids = ['dosa-masala', 'dosa-filter-coffee'];
   const placeholders = ids.map(() => '?').join(',');
-  const menuRows = db.prepare(`SELECT * FROM menu_items WHERE id IN (${placeholders})`).all(...ids) as unknown as {
+  const menuRows = (await db.prepare(`SELECT * FROM menu_items WHERE id IN (${placeholders})`).all(...ids)) as unknown as {
     id: string;
     name: string;
     price: number;
@@ -119,55 +142,57 @@ function seedWelcomeOrder(user: UserRow, address: AddressRow) {
   };
   const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
   const orderId = `ord_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
-  db.prepare(
-    `INSERT INTO orders (
-      id, user_id, restaurant_id, restaurant_name, items_json, subtotal, delivery_fee, platform_fee, gst, discount, total,
-      coupon, address_json, payment_method, payment_status, payment_detail, status, eta_minutes,
-      rider_name, rider_phone, rider_token, rider_lat, rider_lng, dest_lat, dest_lng, progress, tracking_mode, is_demo,
-      created_at, updated_at
-    ) VALUES (?, ?, 'r-dosa', 'Dosa Junction', ?, ?, ?, ?, ?, ?, ?, 'WELCOME50', ?, 'upi', 'paid', ?, 'delivered', 0,
-      'Rohit Kulkarni', '+91 98450 11223', ?, ?, ?, ?, ?, 100, 'auto', 0, ?, ?)`,
-  ).run(
-    orderId, user.id, JSON.stringify(items), bill.subtotal, bill.deliveryFee, bill.platformFee, bill.gst, bill.discount, bill.total,
-    JSON.stringify(addressSnapshot), `UPI • ${user.name.split(' ')[0].toLowerCase()}@okhdfcbank`, randomBytes(16).toString('hex'),
-    address.lat, address.lng, address.lat, address.lng, twoDaysAgo, twoDaysAgo,
-  );
+  await db
+    .prepare(
+      `INSERT INTO orders (
+        id, user_id, restaurant_id, restaurant_name, items_json, subtotal, delivery_fee, platform_fee, gst, discount, total,
+        coupon, address_json, payment_method, payment_status, payment_detail, status, eta_minutes,
+        rider_name, rider_phone, rider_token, rider_lat, rider_lng, dest_lat, dest_lng, progress, tracking_mode, is_demo,
+        created_at, updated_at
+      ) VALUES (?, ?, 'r-dosa', 'Dosa Junction', ?, ?, ?, ?, ?, ?, ?, 'WELCOME50', ?, 'upi', 'paid', ?, 'delivered', 0,
+        'Rohit Kulkarni', '+91 98450 11223', ?, ?, ?, ?, ?, 100, 'auto', 0, ?, ?)`,
+    )
+    .run(
+      orderId, user.id, JSON.stringify(items), bill.subtotal, bill.deliveryFee, bill.platformFee, bill.gst, bill.discount, bill.total,
+      JSON.stringify(addressSnapshot), `UPI • ${user.name.split(' ')[0].toLowerCase()}@okhdfcbank`, randomBytes(16).toString('hex'),
+      address.lat, address.lng, address.lat, address.lng, twoDaysAgo, twoDaysAgo,
+    );
 }
 
-function ensureDemoUser(provider: ProviderName): UserRow {
+async function ensureDemoUser(provider: ProviderName): Promise<UserRow> {
   const profile = DEMO_PROFILES[provider];
-  let user = db.prepare('SELECT * FROM users WHERE email = ?').get(profile.email) as UserRow | undefined;
+  let user = (await db.prepare('SELECT * FROM users WHERE email = ?').get(profile.email)) as UserRow | undefined;
   let isNew = false;
   if (!user) {
     const id = `usr_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-    db.prepare('INSERT INTO users (id, name, email, avatar, provider, phone, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?)').run(
-      id, profile.name, profile.email, provider, profile.phone, new Date().toISOString(),
-    );
-    user = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as unknown as UserRow;
+    await db
+      .prepare('INSERT INTO users (id, name, email, avatar, provider, phone, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?)')
+      .run(id, profile.name, profile.email, provider, profile.phone, new Date().toISOString());
+    user = (await db.prepare('SELECT * FROM users WHERE id = ?').get(id)) as unknown as UserRow;
     isNew = true;
   }
   if (isNew) {
-    const address = addDefaultAddress(user, profile.phone);
-    seedWelcomeOrder(user, address);
+    const address = await addDefaultAddress(user, profile.phone);
+    await seedWelcomeOrder(user, address);
   }
   return user;
 }
 
-function upsertSocialUser(provider: ProviderName, email: string, name: string | null, avatar: string | null, phone: string | null = null): UserRow {
+async function upsertSocialUser(provider: ProviderName, email: string, name: string | null, avatar: string | null, phone: string | null = null): Promise<UserRow> {
   const cleanEmail = email.trim().toLowerCase();
-  const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail) as UserRow | undefined;
+  const existing = (await db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail)) as UserRow | undefined;
   if (existing) {
     if (avatar && avatar !== existing.avatar) {
-      db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(avatar, existing.id);
+      await db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(avatar, existing.id);
     }
-    return db.prepare('SELECT * FROM users WHERE id = ?').get(existing.id) as unknown as UserRow;
+    return (await db.prepare('SELECT * FROM users WHERE id = ?').get(existing.id)) as unknown as UserRow;
   }
   const id = `usr_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
   const displayName = (name || cleanEmail.split('@')[0] || 'Foodie').trim();
-  db.prepare('INSERT INTO users (id, name, email, avatar, provider, phone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    id, displayName, cleanEmail, avatar, provider, phone, new Date().toISOString(),
-  );
-  return db.prepare('SELECT * FROM users WHERE id = ?').get(id) as unknown as UserRow;
+  await db
+    .prepare('INSERT INTO users (id, name, email, avatar, provider, phone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, displayName, cleanEmail, avatar, provider, phone, new Date().toISOString());
+  return (await db.prepare('SELECT * FROM users WHERE id = ?').get(id)) as unknown as UserRow;
 }
 
 function base64url(value: string) {
@@ -309,8 +334,7 @@ export async function handleOAuthCallback(req: Request, res: Response) {
   const provider = providerParam;
   const source = req.method === 'POST' ? req.body : req.query;
   const state = typeof source.state === 'string' ? source.state : '';
-  const saved = oauthStates.get(state);
-  oauthStates.delete(state);
+  const saved = await takeOAuthState(state);
   const fallback = '/?auth_error=Sign-in+session+expired.+Please+try+again.';
 
   if (req.query.error || source.error) {
@@ -334,8 +358,8 @@ export async function handleOAuthCallback(req: Request, res: Response) {
     }
     const redirectUri = `${getBaseUrl(req)}/api/auth/${provider}/callback`;
     const profile = await exchangeCode(provider, code, redirectUri, appleUserName);
-    const user = upsertSocialUser(provider, profile.email, profile.name, profile.avatar);
-    createSession(res, user.id);
+    const user = await upsertSocialUser(provider, profile.email, profile.name, profile.avatar);
+    await createSession(res, user.id);
     return res.redirect(withQuery(saved.returnTo, 'signedin', '1'));
   } catch (error) {
     console.error('[auth] OAuth callback failed:', error instanceof Error ? error.message : error);
@@ -355,23 +379,27 @@ export function registerAuthRoutes(app: Express) {
     });
   });
 
-  app.get('/api/auth/me', (req, res) => {
-    const user = getSessionUser(req);
+  app.get('/api/auth/me', async (req, res) => {
+    const user = await getSessionUser(req);
     if (!user) return res.json({ user: null, favorites: [], addresses: [] });
-    const addresses = db
+    const addresses = (await db
       .prepare('SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC')
-      .all(user.id) as unknown as AddressRow[];
-    return res.json({ user: mapUser(user), favorites: getUserFavorites(user.id), addresses: addresses.map(mapAddress) });
+      .all(user.id)) as unknown as AddressRow[];
+    return res.json({
+      user: mapUser(user),
+      favorites: await getUserFavorites(user.id),
+      addresses: addresses.map(mapAddress),
+    });
   });
 
-  app.post('/api/auth/logout', (req, res) => {
+  app.post('/api/auth/logout', async (req, res) => {
     const sid = req.cookies?.[SESSION_COOKIE] as string | undefined;
-    if (sid) db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
+    if (sid) await db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     res.json({ ok: true });
   });
 
-  app.get('/api/auth/:provider', (req, res) => {
+  app.get('/api/auth/:provider', async (req, res) => {
     const providerParam = req.params.provider;
     if (!isProvider(providerParam)) return res.status(404).json({ error: 'Unknown sign-in provider.' });
     const provider = providerParam;
@@ -379,16 +407,13 @@ export function registerAuthRoutes(app: Express) {
 
     if (!isProviderConfigured(provider)) {
       // Working demo sign-in when real provider keys are not configured.
-      const user = ensureDemoUser(provider);
-      createSession(res, user.id);
+      const user = await ensureDemoUser(provider);
+      await createSession(res, user.id);
       return res.redirect(withQuery(returnTo, 'signedin', '1'));
     }
 
-    for (const [key, value] of oauthStates) {
-      if (Date.now() - value.createdAt > 10 * 60 * 1000) oauthStates.delete(key);
-    }
     const state = randomBytes(20).toString('hex');
-    oauthStates.set(state, { provider, returnTo, createdAt: Date.now() });
+    await saveOAuthState(state, provider, returnTo);
     const redirectUri = `${getBaseUrl(req)}/api/auth/${provider}/callback`;
     return res.redirect(buildAuthUrl(provider, state, redirectUri));
   });
