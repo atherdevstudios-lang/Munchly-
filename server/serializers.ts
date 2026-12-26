@@ -1,4 +1,4 @@
-import { parseJson } from './db';
+import { parseJson } from './db.js';
 
 export type OrderStatus = 'confirmed' | 'preparing' | 'picked_up' | 'on_the_way' | 'delivered';
 

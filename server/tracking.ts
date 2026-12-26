@@ -1,10 +1,10 @@
-import { db } from './db';
+import { db } from './db.js';
 import {
   type AddressSnapshot,
   type OrderItemSnapshot,
   type OrderRow,
   type OrderStatus,
-} from './serializers';
+} from './serializers.js';
 
 type RestaurantCoords = { name: string; lat: number; lng: number };
 

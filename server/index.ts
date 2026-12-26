@@ -1,11 +1,11 @@
-import './env';
+import './env.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { db, parseJson } from './db';
-import { getSessionUser, registerAuthRoutes } from './auth';
+import { db, parseJson } from './db.js';
+import { getSessionUser, registerAuthRoutes } from './auth.js';
 import {
   type AddressRow,
   type MenuItemRow,
@@ -18,7 +18,7 @@ import {
   mapOrder,
   mapRestaurant,
   mapRiderAssignment,
-} from './serializers';
+} from './serializers.js';
 import {
   buildOrderSnapshot,
   getOrderRow,
@@ -26,8 +26,8 @@ import {
   haversineKm,
   isOrderStatus,
   refreshOrder,
-} from './tracking';
-import { computeBill } from '../shared/pricing';
+} from './tracking.js';
+import { computeBill } from '../shared/pricing.js';
 
 const app = express();
 app.set('trust proxy', 1);

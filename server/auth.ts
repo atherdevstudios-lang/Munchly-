@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID, sign as cryptoSign } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
-import { db } from './db';
-import { type AddressRow, type UserRow, mapAddress, mapUser } from './serializers';
-import { computeBill } from '../shared/pricing';
+import { db } from './db.js';
+import { type AddressRow, type UserRow, mapAddress, mapUser } from './serializers.js';
+import { computeBill } from '../shared/pricing.js';
 
 export const SESSION_COOKIE = 'munchly_session';
 type ProviderName = 'google' | 'microsoft' | 'apple';
