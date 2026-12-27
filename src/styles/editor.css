@@ -133,6 +133,10 @@
   .studio-top-right { flex: 1; justify-content: flex-end; }
   .studio-btn { padding: 7px 10px; }
   .studio-link { padding: 6px 7px; }
+  .studio-mode-bar { padding: 6px 10px; }
+  .studio-preview-bar { padding: 6px 8px; gap: 6px; }
+  .studio-preview-url, .studio-seg--device { display: none; }
+  .studio-seg button { padding: 5px 8px; }
 }
 
 /* On small or short screens, show one pane at a time. The preview always gets

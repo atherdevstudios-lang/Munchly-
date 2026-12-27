@@ -629,7 +629,7 @@ export default function Editor() {
                 Restaurants
               </button>
             </div>
-            <div className="studio-seg" role="group" aria-label="Preview size">
+            <div className="studio-seg studio-seg--device" role="group" aria-label="Preview size">
               <button type="button" className={device === 'desktop' ? 'is-on' : ''} onClick={() => setDevice('desktop')}>
                 <Monitor size={13} />
                 Desktop
