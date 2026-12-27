@@ -6,6 +6,7 @@ import RestaurantCard from '../components/RestaurantCard';
 import { useApp } from '../context/AppContext';
 import { useUI } from '../context/UIContext';
 import { api } from '../lib/api';
+import { applyDishPatch, applyRestaurantPatch, imageSrc } from '../../shared/site';
 import type { MenuItem, Restaurant } from '../types';
 
 const CATEGORIES = [
@@ -40,7 +41,7 @@ interface SearchResponse {
 export default function Home() {
   const navigate = useNavigate();
   const { user, notify } = useApp();
-  const { t } = useUI();
+  const { t, ui } = useUI();
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResponse | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -202,54 +203,62 @@ export default function Home() {
                   {searchResults && searchResults.restaurants.length > 0 ? (
                     <div className="search-group">
                       <span className="search-group-label">Restaurants</span>
-                      {searchResults.restaurants.map((restaurant) => (
-                        <button
-                          type="button"
-                          key={restaurant.id}
-                          className="search-row"
-                          onClick={() => {
-                            setSearchOpen(false);
-                            navigate(`/restaurant/${restaurant.slug}`);
-                          }}
-                        >
-                          <img src={restaurant.image} alt="" />
-                          <span>
-                            <strong>{restaurant.name}</strong>
-                            <small>
-                              {restaurant.cuisines.join(' · ')} · {restaurant.area}
-                            </small>
-                          </span>
-                          <span className="search-row-rating">
-                            <Star size={11} fill="currentColor" strokeWidth={0} />
-                            {restaurant.rating.toFixed(1)}
-                          </span>
-                        </button>
-                      ))}
+                      {searchResults.restaurants.map((restaurant) => {
+                        const shown = applyRestaurantPatch(restaurant, ui.content);
+                        return (
+                          <button
+                            type="button"
+                            key={shown.id}
+                            className="search-row"
+                            onClick={() => {
+                              setSearchOpen(false);
+                              navigate(`/restaurant/${shown.slug}`);
+                            }}
+                          >
+                            <img src={shown.image} alt="" />
+                            <span>
+                              <strong>{shown.name}</strong>
+                              <small>
+                                {shown.cuisines.join(' · ')} · {shown.area}
+                              </small>
+                            </span>
+                            <span className="search-row-rating">
+                              <Star size={11} fill="currentColor" strokeWidth={0} />
+                              {shown.rating.toFixed(1)}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   ) : null}
                   {searchResults && searchResults.dishes.length > 0 ? (
                     <div className="search-group">
                       <span className="search-group-label">Dishes</span>
-                      {searchResults.dishes.slice(0, 5).map((dish) => (
-                        <button
-                          type="button"
-                          key={dish.id}
-                          className="search-row"
-                          onClick={() => {
-                            setSearchOpen(false);
-                            navigate(`/restaurant/${dish.restaurantSlug}?item=${encodeURIComponent(dish.id)}`);
-                          }}
-                        >
-                          <img src={dish.image} alt="" />
-                          <span>
-                            <strong>{dish.name}</strong>
-                            <small>
-                              {dish.restaurantName} · ₹{dish.price}
-                            </small>
-                          </span>
-                          <ArrowRight size={15} />
-                        </button>
-                      ))}
+                      {searchResults.dishes.slice(0, 5).map((dish) => {
+                        const shown = applyDishPatch(dish, ui.content);
+                        return (
+                          <button
+                            type="button"
+                            key={shown.id}
+                            className="search-row"
+                            onClick={() => {
+                              setSearchOpen(false);
+                              navigate(
+                                `/restaurant/${shown.restaurantSlug}?item=${encodeURIComponent(shown.id)}`,
+                              );
+                            }}
+                          >
+                            <img src={shown.image} alt="" />
+                            <span>
+                              <strong>{shown.name}</strong>
+                              <small>
+                                {shown.restaurantName} · ₹{shown.price}
+                              </small>
+                            </span>
+                            <ArrowRight size={15} />
+                          </button>
+                        );
+                      })}
                     </div>
                   ) : null}
                   {hasSearchResults ? (
@@ -292,7 +301,7 @@ export default function Home() {
           <div className="hero-visual">
             <div className="hero-blob" aria-hidden="true" />
             <div className="hero-photo">
-              <img src="/images/hero.jpg" alt="A table full of freshly prepared dishes" />
+              <img src={imageSrc(ui.content, 'hero')} alt="A table full of freshly prepared dishes" />
             </div>
             <div className="float-card float-card--rating">
               <span className="float-icon float-icon--sun">
@@ -414,11 +423,14 @@ export default function Home() {
             <div className="dish-scroller">
               {loading
                 ? Array.from({ length: 4 }).map((_, index) => <div key={index} className="dish-card skeleton-card" />)
-                : suggestions?.items.map((item, index) => (
-                    <div className="dish-scroll-item" key={item.id}>
-                      <DishCard item={item} index={index} />
-                    </div>
-                  ))}
+                : suggestions?.items.map((item, index) => {
+                    const shown = applyDishPatch(item, ui.content);
+                    return (
+                      <div className="dish-scroll-item" key={shown.id}>
+                        <DishCard item={shown} index={index} />
+                      </div>
+                    );
+                  })}
             </div>
           </section>
 
@@ -436,9 +448,10 @@ export default function Home() {
             <div className="restaurants-grid">
               {loading
                 ? Array.from({ length: 4 }).map((_, index) => <div key={index} className="rest-card skeleton-card" />)
-                : restaurants.slice(0, 8).map((restaurant, index) => (
-                    <RestaurantCard key={restaurant.id} restaurant={restaurant} index={index} />
-                  ))}
+                : restaurants.slice(0, 8).map((restaurant, index) => {
+                    const shown = applyRestaurantPatch(restaurant, ui.content);
+                    return <RestaurantCard key={shown.id} restaurant={shown} index={index} />;
+                  })}
             </div>
           </section>
 

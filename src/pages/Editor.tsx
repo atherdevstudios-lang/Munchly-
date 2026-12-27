@@ -34,7 +34,7 @@ const VERCEL_URL = 'https://vercel.com/nexus-00c7/munchly-delivery';
 const NARROW_QUERY = '(max-width: 980px), (max-height: 600px)';
 
 type Tab = 'ai' | 'colours' | 'style' | 'text' | 'buttons';
-type PreviewPage = '/' | '/restaurants';
+type PreviewPage = '/' | '/restaurants' | '/restaurant/dosa-junction';
 type NarrowView = 'edit' | 'preview';
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Sparkles }> = [
@@ -51,6 +51,8 @@ const QUICK_PROMPTS = [
   'Diwali sale theme with festive orange and purple',
   'Make the hero headline about late-night cravings',
   'Change the main button text to "Order now"',
+  'Make all pizzas 20% cheaper',
+  'Rename Dosa Junction to Madras Cafe and use /images/pizza.jpg as its picture',
 ];
 
 function cloneUI(ui: SiteUI): SiteUI {
@@ -425,8 +427,9 @@ export default function Editor() {
             {tab === 'ai' ? (
               <>
                 <p className="studio-lead">
-                  Describe the change you want. The AI changes colours, fonts, text and button labels only. It
-                  cannot change the backend, menu, prices, orders or payments.
+                  Describe the change you want. The AI changes colours, fonts, text, button labels, and the
+                  restaurant names, menu items, prices and pictures that visitors see. These are display
+                  changes only. It cannot change the backend, catalog tables, orders, accounts or payments.
                 </p>
                 {!user ? (
                   <div className="studio-signin-box">
@@ -627,6 +630,13 @@ export default function Editor() {
                 onClick={() => setPage('/restaurants')}
               >
                 Restaurants
+              </button>
+              <button
+                type="button"
+                className={page === '/restaurant/dosa-junction' ? 'is-on' : ''}
+                onClick={() => setPage('/restaurant/dosa-junction')}
+              >
+                Menu
               </button>
             </div>
             <div className="studio-seg studio-seg--device" role="group" aria-label="Preview size">

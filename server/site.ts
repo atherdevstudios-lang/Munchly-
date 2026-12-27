@@ -2,12 +2,34 @@ import type { Express } from 'express';
 import { db, parseJson } from './db.js';
 import { getSessionUser } from './auth.js';
 import { DEFAULT_SITE_UI, sanitizeSiteUI, type SiteUI } from '../shared/site.js';
-import { aiConfigured, generateSiteUI } from './ai.js';
+import { aiConfigured, generateSiteUI, type AiCatalog } from './ai.js';
 
 // Published look-and-text settings live in their own table. This module only stores
-// theme, brand name and UI copy. It never reads or writes orders, menus or accounts.
+// theme, brand name, UI copy and display overrides for menus and pictures. It never
+// writes the catalog, orders or accounts. Catalog reads here are read-only.
 
 const ROW_ID = 'default';
+
+// Read the real catalog ids and base values so overrides only point at real items.
+async function loadCatalog(): Promise<AiCatalog> {
+  const restaurants = (await db.prepare('SELECT id, name, price_for_two FROM restaurants ORDER BY rowid').all()) as unknown as Array<{
+    id: string;
+    name: string;
+    price_for_two: number;
+  }>;
+  const dishes = (await db.prepare('SELECT id, restaurant_id, name, price FROM menu_items ORDER BY rowid').all()) as unknown as Array<{
+    id: string;
+    restaurant_id: string;
+    name: string;
+    price: number;
+  }>;
+  return {
+    restaurantIds: restaurants.map((row) => row.id),
+    dishIds: dishes.map((row) => row.id),
+    restaurants: restaurants.map((row) => ({ id: row.id, name: row.name, priceForTwo: row.price_for_two })),
+    dishes: dishes.map((row) => ({ id: row.id, restaurantId: row.restaurant_id, name: row.name, price: row.price })),
+  };
+}
 
 async function readPublished(): Promise<{ ui: SiteUI; updatedAt: string | null }> {
   const row = (await db.prepare('SELECT config, updated_at FROM site_ui WHERE id = ?').get(ROW_ID)) as
@@ -15,6 +37,11 @@ async function readPublished(): Promise<{ ui: SiteUI; updatedAt: string | null }
     | undefined;
   if (!row) return { ui: sanitizeSiteUI(DEFAULT_SITE_UI), updatedAt: null };
   return { ui: sanitizeSiteUI(parseJson<unknown>(row.config, DEFAULT_SITE_UI)), updatedAt: row.updated_at };
+}
+
+// Other server modules read the published display overrides through this.
+export async function readPublishedUi(): Promise<SiteUI> {
+  return (await readPublished()).ui;
 }
 
 async function writePublished(ui: SiteUI, userId: string): Promise<string> {
@@ -45,7 +72,9 @@ export function registerSiteRoutes(app: Express) {
       return res.status(400).json({ error: 'Send a UI design to publish.' });
     }
     // The editor always sends the complete design, so publish exactly that design.
-    const ui = sanitizeSiteUI(incoming, DEFAULT_SITE_UI);
+    // Menu and picture overrides must point at real catalog ids.
+    const catalog = await loadCatalog();
+    const ui = sanitizeSiteUI(incoming, DEFAULT_SITE_UI, catalog);
     const updatedAt = await writePublished(ui, user.id);
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ ok: true, ui, updatedAt });
@@ -62,9 +91,10 @@ export function registerSiteRoutes(app: Express) {
     if (!prompt) return res.status(400).json({ error: 'Describe the change you want first.' });
 
     const published = (await readPublished()).ui;
-    const current = req.body?.ui ? sanitizeSiteUI(req.body.ui, published) : published;
+    const catalog = await loadCatalog();
+    const current = req.body?.ui ? sanitizeSiteUI(req.body.ui, published, catalog) : published;
     try {
-      const result = await generateSiteUI(prompt, current);
+      const result = await generateSiteUI(prompt, current, catalog);
       return res.json({ ok: true, ui: result.ui, message: result.message });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The AI designer failed. Please try again.';

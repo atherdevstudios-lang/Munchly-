@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import RestaurantCard from '../components/RestaurantCard';
 import { useUI } from '../context/UIContext';
 import { api } from '../lib/api';
+import { applyRestaurantPatch } from '../../shared/site';
 import type { Restaurant } from '../types';
 
 interface RestaurantsResponse {
@@ -12,7 +13,7 @@ interface RestaurantsResponse {
 }
 
 export default function Restaurants() {
-  const { t } = useUI();
+  const { t, ui } = useUI();
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get('q') ?? '';
   const cuisine = searchParams.get('cuisine') ?? 'All';
@@ -228,9 +229,10 @@ export default function Restaurants() {
 
         {!loading && !error && restaurants.length > 0 ? (
           <div className="restaurants-grid restaurants-grid--explore">
-            {restaurants.map((restaurant, index) => (
-              <RestaurantCard key={restaurant.id} restaurant={restaurant} index={index} />
-            ))}
+            {restaurants.map((restaurant, index) => {
+              const shown = applyRestaurantPatch(restaurant, ui.content);
+              return <RestaurantCard key={shown.id} restaurant={shown} index={index} />;
+            })}
           </div>
         ) : null}
       </section>

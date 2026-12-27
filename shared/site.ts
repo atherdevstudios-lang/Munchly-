@@ -72,11 +72,43 @@ export interface SiteTheme {
   buttonShape: ButtonShape;
 }
 
+// Display-only overrides for restaurant and menu details. They change what visitors
+// see on the site. They never change the catalog tables, orders or the backend.
+export interface RestaurantPatch {
+  name?: string;
+  tagline?: string;
+  area?: string;
+  offer?: string;
+  image?: string;
+  priceForTwo?: number;
+  deliveryTime?: number;
+}
+
+export interface DishPatch {
+  name?: string;
+  description?: string;
+  price?: number;
+  image?: string;
+}
+
+export interface SiteContent {
+  restaurants: Record<string, RestaurantPatch>;
+  dishes: Record<string, DishPatch>;
+  images: Record<string, string>;
+}
+
+// Ids that really exist in the catalog. The server fills this in before saving.
+export interface ContentCatalog {
+  restaurantIds: string[];
+  dishIds: string[];
+}
+
 export interface SiteUI {
   theme: SiteTheme;
   brand: { name: string };
   text: Record<string, string>;
   buttons: Record<string, string>;
+  content: SiteContent;
 }
 
 export interface TextSlot {
@@ -164,6 +196,32 @@ export const DEFAULT_TEXT: Record<string, string> = Object.fromEntries(
   TEXT_SLOTS.map((slot) => [slot.key, slot.default]),
 );
 
+export const IMAGE_SLOTS = [{ key: 'hero', label: 'Home hero picture', default: '/images/hero.jpg' }] as const;
+
+// Pictures that ship with the site. The AI may pick any of these for any picture slot.
+export const IMAGE_GALLERY = [
+  '/images/hero.jpg',
+  '/images/biryani.jpg',
+  '/images/brownie.jpg',
+  '/images/burger.jpg',
+  '/images/cake.jpg',
+  '/images/cheesecake.jpg',
+  '/images/chicken.jpg',
+  '/images/coffee.jpg',
+  '/images/coldcoffee.jpg',
+  '/images/curry.jpg',
+  '/images/dosa.png',
+  '/images/fries.jpg',
+  '/images/momos.jpg',
+  '/images/naan.png',
+  '/images/noodles.jpg',
+  '/images/paneer.jpg',
+  '/images/pasta.jpg',
+  '/images/pizza.jpg',
+  '/images/rolls.jpg',
+  '/images/waffle.jpg',
+];
+
 export const DEFAULT_SITE_UI: SiteUI = {
   theme: {
     colors: Object.fromEntries(COLOR_FIELDS.map((field) => [field.key, field.default])) as ThemeColors,
@@ -176,6 +234,7 @@ export const DEFAULT_SITE_UI: SiteUI = {
   brand: { name: 'munchly' },
   text: {},
   buttons: {},
+  content: { restaurants: {}, dishes: {}, images: {} },
 };
 
 export function normalizeHex(value: unknown): string | null {
@@ -191,6 +250,114 @@ function isFontId(value: unknown): value is FontId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(FONT_STACKS, value);
 }
 
+export function normalizeImageUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (!raw || raw.length > 500) return null;
+  if (/^\/images\/[a-z0-9][a-z0-9._-]*\.(png|jpe?g|webp|gif|svg)$/i.test(raw)) return raw;
+  if (/^https:\/\/[^\s"'<>()]+$/i.test(raw)) return raw;
+  return null;
+}
+
+const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const MAX_RESTAURANT_PATCHES = 40;
+const MAX_DISH_PATCHES = 120;
+
+interface PatchField {
+  key: string;
+  kind: 'text' | 'number' | 'image';
+  max?: number;
+  min?: number;
+}
+
+const RESTAURANT_PATCH_FIELDS: PatchField[] = [
+  { key: 'name', kind: 'text', max: 60 },
+  { key: 'tagline', kind: 'text', max: 160 },
+  { key: 'area', kind: 'text', max: 40 },
+  { key: 'offer', kind: 'text', max: 80 },
+  { key: 'image', kind: 'image' },
+  { key: 'priceForTwo', kind: 'number', min: 0, max: 100000 },
+  { key: 'deliveryTime', kind: 'number', min: 1, max: 180 },
+];
+
+const DISH_PATCH_FIELDS: PatchField[] = [
+  { key: 'name', kind: 'text', max: 60 },
+  { key: 'description', kind: 'text', max: 220 },
+  { key: 'price', kind: 'number', min: 0, max: 100000 },
+  { key: 'image', kind: 'image' },
+];
+
+function cleanPatchText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim().replace(/\s+/g, ' ').slice(0, max);
+  return text || null;
+}
+
+function cleanPatchNumber(value: unknown, min: number, max: number): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+// Merge untrusted patches over the current patches. A null value removes an override.
+function sanitizePatches(
+  inputIn: Record<string, unknown>,
+  baseIn: Record<string, object>,
+  catalogIds: Set<string> | null,
+  maxCount: number,
+  fields: PatchField[],
+): Record<string, object> {
+  const result: Record<string, Record<string, unknown>> = {};
+  for (const [id, existing] of Object.entries(baseIn)) result[id] = { ...existing };
+
+  let added = 0;
+  for (const [id, rawPatch] of Object.entries(inputIn)) {
+    if (!ID_PATTERN.test(id)) continue;
+    if (catalogIds && !catalogIds.has(id)) continue;
+    if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) continue;
+    const patchIn = rawPatch as Record<string, unknown>;
+    const patch: Record<string, unknown> = { ...(result[id] ?? {}) };
+    let touched = false;
+    for (const field of fields) {
+      if (!Object.prototype.hasOwnProperty.call(patchIn, field.key)) continue;
+      const value = patchIn[field.key];
+      if (value === null) {
+        if (Object.prototype.hasOwnProperty.call(patch, field.key)) {
+          delete patch[field.key];
+          touched = true;
+        }
+        continue;
+      }
+      if (field.kind === 'text') {
+        const text = cleanPatchText(value, field.max ?? 80);
+        if (text) {
+          patch[field.key] = text;
+          touched = true;
+        }
+      } else if (field.kind === 'number') {
+        const num = cleanPatchNumber(value, field.min ?? 0, field.max ?? 100000);
+        if (num !== null) {
+          patch[field.key] = num;
+          touched = true;
+        }
+      } else {
+        const url = normalizeImageUrl(value);
+        if (url) {
+          patch[field.key] = url;
+          touched = true;
+        }
+      }
+    }
+    if (Object.keys(patch).length === 0) {
+      delete result[id];
+    } else if (touched) {
+      if (!result[id] && added >= maxCount) continue;
+      if (!result[id]) added += 1;
+      result[id] = patch;
+    }
+  }
+  return result;
+}
+
 function cloneUI(ui: SiteUI): SiteUI {
   return JSON.parse(JSON.stringify(ui)) as SiteUI;
 }
@@ -200,7 +367,8 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 // Merge an untrusted UI config over a trusted base and keep only allowed values.
-export function sanitizeSiteUI(input: unknown, base: SiteUI = DEFAULT_SITE_UI): SiteUI {
+// When catalog is given, restaurant and dish overrides must use real ids from it.
+export function sanitizeSiteUI(input: unknown, base: SiteUI = DEFAULT_SITE_UI, catalog?: ContentCatalog): SiteUI {
   const safeBase = cloneUI(base);
   const raw = asRecord(input);
 
@@ -257,6 +425,37 @@ export function sanitizeSiteUI(input: unknown, base: SiteUI = DEFAULT_SITE_UI): 
     if (!TEXT_SLOT_BY_KEY[key] || !TEXT_SLOT_BY_KEY[key].isButton) delete buttons[key];
   }
 
+  const contentIn = asRecord(raw.content);
+  const restaurants = sanitizePatches(
+    asRecord(contentIn.restaurants),
+    safeBase.content?.restaurants ?? {},
+    catalog ? new Set(catalog.restaurantIds) : null,
+    MAX_RESTAURANT_PATCHES,
+    RESTAURANT_PATCH_FIELDS,
+  ) as Record<string, RestaurantPatch>;
+  const dishes = sanitizePatches(
+    asRecord(contentIn.dishes),
+    safeBase.content?.dishes ?? {},
+    catalog ? new Set(catalog.dishIds) : null,
+    MAX_DISH_PATCHES,
+    DISH_PATCH_FIELDS,
+  ) as Record<string, DishPatch>;
+
+  const imagesIn = asRecord(contentIn.images);
+  const images: Record<string, string> = { ...(safeBase.content?.images ?? {}) };
+  const imageKeys = new Set<string>(IMAGE_SLOTS.map((slot) => slot.key));
+  for (const key of Object.keys(images)) if (!imageKeys.has(key)) delete images[key];
+  for (const slot of IMAGE_SLOTS) {
+    if (!Object.prototype.hasOwnProperty.call(imagesIn, slot.key)) continue;
+    const value = imagesIn[slot.key];
+    if (value === null) {
+      delete images[slot.key];
+      continue;
+    }
+    const url = normalizeImageUrl(value);
+    if (url) images[slot.key] = url;
+  }
+
   return {
     theme: {
       colors,
@@ -269,5 +468,54 @@ export function sanitizeSiteUI(input: unknown, base: SiteUI = DEFAULT_SITE_UI): 
     brand: { name: brandName },
     text,
     buttons,
+    content: { restaurants, dishes, images },
   };
+}
+
+interface RestaurantLike {
+  id: string;
+  name: string;
+  tagline?: string;
+  area?: string;
+  offer?: string;
+  image?: string;
+  priceForTwo?: number;
+  deliveryTime?: number;
+  menu?: DishLike[];
+}
+
+interface DishLike {
+  id: string;
+  name: string;
+  description?: string;
+  price: number;
+  image?: string;
+  restaurantId?: string;
+  restaurantName?: string;
+}
+
+// Put the displayed menu and picture overrides on a dish. Returns the same shape.
+export function applyDishPatch<T extends DishLike>(dish: T, content: SiteContent): T {
+  const patch = content?.dishes?.[dish.id];
+  let next: T = patch && Object.keys(patch).length > 0 ? ({ ...dish, ...patch } as T) : dish;
+  const owner = dish.restaurantId ? content?.restaurants?.[dish.restaurantId] : undefined;
+  if (owner?.name && dish.restaurantName !== undefined) {
+    next = { ...next, restaurantName: owner.name };
+  }
+  return next;
+}
+
+// Put the displayed name, offer, picture and menu overrides on a restaurant.
+export function applyRestaurantPatch<T extends RestaurantLike>(restaurant: T, content: SiteContent): T {
+  const patch = content?.restaurants?.[restaurant.id];
+  const next: T = patch && Object.keys(patch).length > 0 ? ({ ...restaurant, ...patch } as T) : restaurant;
+  if (Array.isArray(restaurant.menu)) {
+    return { ...next, menu: restaurant.menu.map((item) => applyDishPatch(item, content)) } as T;
+  }
+  return next;
+}
+
+export function imageSrc(content: SiteContent, key: string): string {
+  const slot = IMAGE_SLOTS.find((item) => item.key === key);
+  return content?.images?.[key] ?? slot?.default ?? '';
 }

@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { db, parseJson } from './db.js';
 import { getSessionUser, registerAuthRoutes } from './auth.js';
-import { registerSiteRoutes } from './site.js';
+import { readPublishedUi, registerSiteRoutes } from './site.js';
+import { applyDishPatch } from '../shared/site.js';
 import {
   type AddressRow,
   type MenuItemRow,
@@ -498,9 +499,16 @@ app.post('/api/orders', async (req, res) => {
     merged.set(id, (merged.get(id) ?? 0) + qty);
   }
 
+  // Use the published display overrides so the order matches the names, prices and
+  // delivery time that the visitor saw on the site. The catalog tables stay unchanged.
+  const shown = (await readPublishedUi()).content;
+  const shownRestaurant = shown.restaurants[restaurant.id];
   const items: OrderItemSnapshot[] = Array.from(merged.entries()).map(([id, qty]) => {
     const row = menuMap.get(id)!;
-    return { id: row.id, name: row.name, price: row.price, image: row.image, isVeg: Boolean(row.is_veg), qty };
+    return applyDishPatch(
+      { id: row.id, name: row.name, price: row.price, image: row.image, isVeg: Boolean(row.is_veg), qty },
+      shown,
+    );
   });
   const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0);
   const couponInput = cleanText(body.coupon, 30) || null;
@@ -560,9 +568,10 @@ app.post('/api/orders', async (req, res) => {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, 0, 'auto', 0, ?, ?)`,
     )
     .run(
-      orderId, user.id, restaurant.id, restaurant.name, JSON.stringify(items), bill.subtotal, bill.deliveryFee, bill.platformFee,
-      bill.gst, bill.discount, bill.total, bill.coupon?.code ?? null, JSON.stringify(addressSnapshot), paymentMethod,
-      payment.status, payment.detail, restaurant.delivery_time, rider.name, rider.phone, randomBytes(18).toString('hex'),
+      orderId, user.id, restaurant.id, shownRestaurant?.name ?? restaurant.name, JSON.stringify(items), bill.subtotal, bill.deliveryFee,
+      bill.platformFee, bill.gst, bill.discount, bill.total, bill.coupon?.code ?? null, JSON.stringify(addressSnapshot),
+      paymentMethod, payment.status, payment.detail, shownRestaurant?.deliveryTime ?? restaurant.delivery_time, rider.name,
+      rider.phone, randomBytes(18).toString('hex'),
       restaurant.lat, restaurant.lng, destLat, destLng, now, now,
     );
 
@@ -574,9 +583,14 @@ app.post('/api/orders/demo', async (_req, res) => {
   const restaurant = (await db.prepare('SELECT * FROM restaurants WHERE id = ?').get('r-dosa')) as RestaurantRow | undefined;
   if (!restaurant) return res.status(500).json({ error: 'Demo kitchen is unavailable.' });
   const menuRows = (await db.prepare("SELECT * FROM menu_items WHERE id IN ('dosa-masala', 'dosa-filter-coffee')").all()) as unknown as MenuItemRow[];
+  const shown = (await readPublishedUi()).content;
+  const shownRestaurant = shown.restaurants[restaurant.id];
   const items: OrderItemSnapshot[] = ['dosa-masala', 'dosa-filter-coffee'].map((id) => {
     const row = menuRows.find((m) => m.id === id)!;
-    return { id: row.id, name: row.name, price: row.price, image: row.image, isVeg: Boolean(row.is_veg), qty: 1 };
+    return applyDishPatch(
+      { id: row.id, name: row.name, price: row.price, image: row.image, isVeg: Boolean(row.is_veg), qty: 1 },
+      shown,
+    );
   });
   const bill = computeBill(items.reduce((sum, item) => sum + item.price * item.qty, 0), null);
   const destination = {
@@ -599,13 +613,13 @@ app.post('/api/orders/demo', async (_req, res) => {
         coupon, address_json, payment_method, payment_status, payment_detail, status, eta_minutes,
         rider_name, rider_phone, rider_token, rider_lat, rider_lng, dest_lat, dest_lng, progress, tracking_mode, is_demo,
         created_at, updated_at
-      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, 'cod', 'pending', 'Cash on delivery', 'confirmed', 12,
+      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, 'cod', 'pending', 'Cash on delivery', 'confirmed', ?,
         'Arjun Mehta', '+91 98765 43210', ?, ?, ?, ?, ?, 0, 'auto', 1, ?, ?)`,
     )
     .run(
-      orderId, restaurant.id, restaurant.name, JSON.stringify(items), bill.subtotal, bill.deliveryFee, bill.platformFee, bill.gst,
-      bill.total, JSON.stringify(destination), randomBytes(18).toString('hex'), restaurant.lat, restaurant.lng,
-      destination.lat, destination.lng, now, now,
+      orderId, restaurant.id, shownRestaurant?.name ?? restaurant.name, JSON.stringify(items), bill.subtotal, bill.deliveryFee,
+      bill.platformFee, bill.gst, bill.total, JSON.stringify(destination), shownRestaurant?.deliveryTime ?? restaurant.delivery_time,
+      randomBytes(18).toString('hex'), restaurant.lat, restaurant.lng, destination.lat, destination.lng, now, now,
     );
   const row = (await getOrderRow(orderId))!;
   return res.status(201).json({ order: mapOrder(row), tracking: await buildOrderSnapshot(row) });

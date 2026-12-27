@@ -16,7 +16,9 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import AddButton from '../components/AddButton';
 import VegMark from '../components/VegMark';
 import { useApp } from '../context/AppContext';
+import { useUI } from '../context/UIContext';
 import { api } from '../lib/api';
+import { applyRestaurantPatch } from '../../shared/site';
 import { formatINR } from '../lib/format';
 import type { MenuItem, Restaurant } from '../types';
 
@@ -31,8 +33,14 @@ export default function RestaurantDetail() {
   const [searchParams] = useSearchParams();
   const highlightId = searchParams.get('item');
   const { cart, isFavorite, toggleFavorite, notify } = useApp();
+  const { ui } = useUI();
 
-  const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
+  const [rawRestaurant, setRawRestaurant] = useState<Restaurant | null>(null);
+  // Show the published display overrides for names, prices and pictures.
+  const restaurant = useMemo(
+    () => (rawRestaurant ? applyRestaurantPatch(rawRestaurant, ui.content) : null),
+    [rawRestaurant, ui.content],
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState('All');
@@ -50,11 +58,11 @@ export default function RestaurantDetail() {
     api
       .get<{ restaurant: Restaurant }>(`/api/restaurants/${encodeURIComponent(slug ?? '')}`)
       .then((data) => {
-        if (active) setRestaurant(data.restaurant);
+        if (active) setRawRestaurant(data.restaurant);
       })
       .catch((err) => {
         if (active) {
-          setRestaurant(null);
+          setRawRestaurant(null);
           setError(err instanceof Error ? err.message : 'Could not load this restaurant.');
         }
       })

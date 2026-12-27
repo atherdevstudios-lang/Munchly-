@@ -1,16 +1,28 @@
-import { COLOR_FIELDS, FONT_STACKS, TEXT_SLOTS, sanitizeSiteUI, type SiteUI } from '../shared/site.js';
+import { COLOR_FIELDS, FONT_STACKS, IMAGE_GALLERY, TEXT_SLOTS, sanitizeSiteUI, type SiteUI } from '../shared/site.js';
 
-// The AI only returns a UI design config. It never touches routes, data, orders or payments.
+// The AI only returns a UI design config. It never touches routes, tables, orders or payments.
+
+// Real catalog entries the AI may override on screen. Read-only information.
+export interface AiCatalog {
+  restaurantIds: string[];
+  dishIds: string[];
+  restaurants: Array<{ id: string; name: string; priceForTwo: number }>;
+  dishes: Array<{ id: string; restaurantId: string; name: string; price: number }>;
+}
 
 export function aiConfigured(): boolean {
   return Boolean((process.env.GEMINI_API_KEY || '').trim());
 }
 
-export async function generateSiteUI(prompt: string, current: SiteUI): Promise<{ ui: SiteUI; message: string }> {
+export async function generateSiteUI(
+  prompt: string,
+  current: SiteUI,
+  catalog: AiCatalog,
+): Promise<{ ui: SiteUI; message: string }> {
   const key = (process.env.GEMINI_API_KEY || '').trim();
   if (!key) throw new Error('AI is not set up on this server yet.');
 
-  const system = buildSystemPrompt(current);
+  const system = buildSystemPrompt(current, catalog);
   const userMessage = `Apply this design request to the Munchly website UI: ${prompt}`;
   const raw = key.startsWith('AIza') ? await callGemini(key, system, userMessage) : await callOpenRouter(key, system, userMessage);
   const parsed = parseModelJson(raw);
@@ -24,11 +36,11 @@ export async function generateSiteUI(prompt: string, current: SiteUI): Promise<{
       ? parsed.message.trim().slice(0, 300)
       : 'Design updated.';
   const uiInput = parsed.ui && typeof parsed.ui === 'object' ? parsed.ui : parsed;
-  const ui = sanitizeSiteUI(uiInput, current);
+  const ui = sanitizeSiteUI(uiInput, current, catalog);
   return { ui, message };
 }
 
-function buildSystemPrompt(current: SiteUI): string {
+function buildSystemPrompt(current: SiteUI, catalog: AiCatalog): string {
   const fonts = Object.entries(FONT_STACKS)
     .map(([id, font]) => `${id} (${font.label})`)
     .join(', ');
@@ -47,10 +59,17 @@ function buildSystemPrompt(current: SiteUI): string {
     .map((slot) => slot.key)
     .join(', ');
 
-  return `You are the design assistant for "Munchly", a food delivery website. You change ONLY the look and visible copy of the website by returning a small design patch. You must never change backend code, data, menus, prices, orders, accounts, payments, login or APIs.
+  const restaurantIds = catalog.restaurants.map((item) => item.id).join(', ');
+  const dishIds = catalog.dishes.map((item) => item.id).join(', ');
+  const catalogJson = JSON.stringify({
+    restaurants: catalog.restaurants,
+    dishes: catalog.dishes,
+  });
+
+  return `You are the design assistant for "Munchly", a food delivery website. You change ONLY the look and the visible content of the website by returning a small design patch. You may change theme, brand name, text, buttons, and the restaurant and menu details that visitors see (names, taglines, descriptions, prices, delivery time, offers, area and pictures). Those catalog changes are display overrides kept in the website UI config. You must never change backend code, database tables, orders, accounts, payments, login or APIs.
 
 Reply with ONLY a JSON object in this shape, including only the parts that change:
-{"message":"<one short sentence for the user>","ui":{"theme":{"colors":{"primary":"#..."},"fontHeading":"...","radius":22,"buttonShape":"pill"},"brand":{"name":"..."},"text":{"key":"new text"},"buttons":{"key":"new label"}}}
+{"message":"<one short sentence for the user>","ui":{"theme":{"colors":{"primary":"#..."},"fontHeading":"...","radius":22,"buttonShape":"pill"},"brand":{"name":"..."},"text":{"key":"new text"},"buttons":{"key":"new label"},"content":{"restaurants":{"<restaurant id>":{"name":"...","tagline":"...","area":"...","offer":"...","image":"/images/...","priceForTwo":250,"deliveryTime":24}},"dishes":{"<dish id>":{"name":"...","description":"...","price":149,"image":"/images/..."}},"images":{"hero":"/images/hero.jpg"}}}}
 
 Rules:
 - Omit every field that should stay the same. The server keeps the current value for anything you leave out.
@@ -62,6 +81,13 @@ Rules:
 - brand.name is 1 to 24 characters, plain text only.
 - "text" may ONLY use these keys: ${textKeys}.
 - "buttons" may ONLY use these keys: ${buttonKeys}.
+- content.restaurants keys may ONLY be these ids: ${restaurantIds}.
+- content.dishes keys may ONLY be these ids: ${dishIds}.
+- Restaurant override fields: name (max 60), tagline (max 160), area (max 40), offer (max 80), image, priceForTwo (whole number 0 to 100000), deliveryTime (whole number 1 to 180).
+- Dish override fields: name (max 60), description (max 220), price (whole number 0 to 100000), image.
+- Prices are plain numbers in Indian rupees with no symbol. If the user says "20% cheaper", work out each new price from the current price in the catalog below and round it.
+- A picture must be one of the gallery paths (${IMAGE_GALLERY.join(', ')}) or an https:// URL that the user typed in the request. Never invent other image links. Use content.images.hero for the home hero picture.
+- To put an overridden field back to its original value, send null for that field (for example {"price":null}).
 - Never add other keys and never return HTML, CSS, markdown or scripts.
 - Only include a text or button key when its wording should change. To reset a text to its default, include that key with its default value.
 - Keep each value short and within its max length. Keep the site family-friendly.
@@ -69,6 +95,9 @@ Rules:
 
 Current config:
 ${JSON.stringify(current)}
+
+Catalog (base names and prices in the database; use the ids above):
+${catalogJson}
 
 Editable slots (key, group, max, default, current value):
 ${JSON.stringify(slots)}`;

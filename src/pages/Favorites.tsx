@@ -5,13 +5,16 @@ import DishCard from '../components/DishCard';
 import RestaurantCard from '../components/RestaurantCard';
 import SocialButtons from '../components/SocialButtons';
 import { useApp } from '../context/AppContext';
+import { useUI } from '../context/UIContext';
 import { api } from '../lib/api';
+import { applyDishPatch, applyRestaurantPatch } from '../../shared/site';
 import type { MenuItem, Restaurant } from '../types';
 
 type Tab = 'dishes' | 'restaurants';
 
 export default function Favorites() {
   const { user, authLoading, favorites } = useApp();
+  const { ui } = useUI();
   const [tab, setTab] = useState<Tab>('dishes');
   const [dishes, setDishes] = useState<MenuItem[]>([]);
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
@@ -178,15 +181,17 @@ export default function Favorites() {
       {!loading && !error && items.length > 0 ? (
         tab === 'dishes' ? (
           <div className="favorites-dish-grid">
-            {dishes.map((dish, index) => (
-              <DishCard key={dish.id} item={dish} index={index} />
-            ))}
+            {dishes.map((dish, index) => {
+              const shown = applyDishPatch(dish, ui.content);
+              return <DishCard key={shown.id} item={shown} index={index} />;
+            })}
           </div>
         ) : (
           <div className="restaurants-grid">
-            {restaurants.map((restaurant, index) => (
-              <RestaurantCard key={restaurant.id} restaurant={restaurant} index={index} />
-            ))}
+            {restaurants.map((restaurant, index) => {
+              const shown = applyRestaurantPatch(restaurant, ui.content);
+              return <RestaurantCard key={shown.id} restaurant={shown} index={index} />;
+            })}
           </div>
         )
       ) : null}
