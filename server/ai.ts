@@ -14,7 +14,10 @@ export async function generateSiteUI(prompt: string, current: SiteUI): Promise<{
   const userMessage = `Apply this design request to the Munchly website UI: ${prompt}`;
   const raw = key.startsWith('AIza') ? await callGemini(key, system, userMessage) : await callOpenRouter(key, system, userMessage);
   const parsed = parseModelJson(raw);
-  if (!parsed) throw new Error('The AI reply could not be read. Please try again.');
+  if (!parsed) {
+    console.error('[ai] unreadable reply:', JSON.stringify(raw.slice(0, 400)), '...tail:', JSON.stringify(raw.slice(-120)));
+    throw new Error('The AI reply could not be read. Please try again.');
+  }
 
   const message =
     typeof parsed.message === 'string' && parsed.message.trim()
@@ -34,6 +37,7 @@ function buildSystemPrompt(current: SiteUI): string {
     key: slot.key,
     group: slot.isButton ? 'buttons' : 'text',
     max: slot.max,
+    default: slot.default,
     current: (slot.isButton ? current.buttons[slot.key] : current.text[slot.key]) ?? slot.default,
   }));
   const textKeys = TEXT_SLOTS.filter((slot) => !slot.isButton)
@@ -43,14 +47,15 @@ function buildSystemPrompt(current: SiteUI): string {
     .map((slot) => slot.key)
     .join(', ');
 
-  return `You are the design assistant for "Munchly", a food delivery website. You change ONLY the look and visible copy of the website by returning a design config. You must never change backend code, data, menus, prices, orders, accounts, payments, login or APIs.
+  return `You are the design assistant for "Munchly", a food delivery website. You change ONLY the look and visible copy of the website by returning a small design patch. You must never change backend code, data, menus, prices, orders, accounts, payments, login or APIs.
 
-Reply with ONLY a JSON object in this exact shape:
-{"message":"<one or two short sentences for the user>","ui":{"theme":{"colors":{...},"fontHeading":"...","fontBody":"...","fontAccent":"...","radius":22,"buttonShape":"pill"},"brand":{"name":"..."},"text":{...},"buttons":{...}}}
+Reply with ONLY a JSON object in this shape, including only the parts that change:
+{"message":"<one short sentence for the user>","ui":{"theme":{"colors":{"primary":"#..."},"fontHeading":"...","radius":22,"buttonShape":"pill"},"brand":{"name":"..."},"text":{"key":"new text"},"buttons":{"key":"new label"}}}
 
 Rules:
+- Omit every field that should stay the same. The server keeps the current value for anything you leave out.
 - theme.colors keys: ${colorKeys}. Every colour must be a 6-digit hex value like "#ff532e".
-- Keep good contrast: "ink" (main text), "inkSoft" and "muted" must stay readable on "bg" and "surface" (cards). For a dark theme, use light text colours and a dark "surface". Keep "primary" bright enough for buttons with white text.
+- Keep good contrast: "ink" (main text), "inkSoft" and "muted" must stay readable on "bg" and "surface" (cards). For a dark theme, set light text colours and a dark "surface". Set "ink" when you set "bg" or "surface" so text stays readable.
 - theme.fontHeading, theme.fontBody and theme.fontAccent must be ids from: ${fonts}.
 - theme.radius is a whole number from 0 to 40 (card corner roundness in pixels).
 - theme.buttonShape is "pill", "rounded" or "square".
@@ -58,37 +63,60 @@ Rules:
 - "text" may ONLY use these keys: ${textKeys}.
 - "buttons" may ONLY use these keys: ${buttonKeys}.
 - Never add other keys and never return HTML, CSS, markdown or scripts.
-- For any key you do not want to change, copy its current value exactly. To reset a text to its default, write the default value explicitly.
-- Keep every value short and within its max length. Keep the site family-friendly.
+- Only include a text or button key when its wording should change. To reset a text to its default, include that key with its default value.
+- Keep each value short and within its max length. Keep the site family-friendly.
+- Keep the reply compact (well under 1200 tokens) and valid JSON.
 
 Current config:
 ${JSON.stringify(current)}
 
-Editable slots (key, group, max, current value):
+Editable slots (key, group, max, default, current value):
 ${JSON.stringify(slots)}`;
 }
 
-function parseModelJson(raw: string): Record<string, unknown> | null {
-  let text = raw.trim();
-  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
-  if (fence) text = fence[1].trim();
-  try {
-    const value = JSON.parse(text);
-    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-  } catch {
-    // Try the first JSON object in the reply.
-  }
+// Pull the first complete JSON object out of a reply that may have fences or extra text around it.
+function extractFirstJsonObject(text: string): string | null {
   const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    try {
-      const value = JSON.parse(text.slice(start, end + 1));
-      return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-    } catch {
-      // Ignore and report below.
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, index + 1);
     }
   }
   return null;
+}
+
+function parseModelJson(raw: string): Record<string, unknown> | null {
+  const text = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const tryParse = (candidate: string): Record<string, unknown> | null => {
+    try {
+      const value = JSON.parse(candidate);
+      return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  const direct = tryParse(text);
+  if (direct) return direct;
+  const extracted = extractFirstJsonObject(text);
+  return extracted ? tryParse(extracted) : null;
 }
 
 async function callOpenRouter(key: string, system: string, user: string): Promise<string> {
@@ -116,7 +144,7 @@ async function callOpenRouter(key: string, system: string, user: string): Promis
               { role: 'user', content: user },
             ],
             temperature: 0.6,
-            max_tokens: 3000,
+            max_tokens: 6000,
             ...(useJson ? { response_format: { type: 'json_object' } } : {}),
           }),
           signal: AbortSignal.timeout(25000),
@@ -129,6 +157,7 @@ async function callOpenRouter(key: string, system: string, user: string): Promis
         const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
         const content = data.choices?.[0]?.message?.content;
         if (typeof content === 'string' && content.trim()) return content;
+        console.error('[ai] empty content:', JSON.stringify(data).slice(0, 500));
         lastError = 'The AI returned an empty reply.';
         break;
       }
@@ -142,6 +171,7 @@ async function callOpenRouter(key: string, system: string, user: string): Promis
         // Keep the generic message.
       }
       lastError = upstream;
+      console.error('[ai] upstream error:', model, res.status, upstream.slice(0, 300));
 
       if (res.status === 401 || res.status === 402 || res.status === 403) {
         throw new Error('The AI key was rejected. Check GEMINI_API_KEY on the server.');
