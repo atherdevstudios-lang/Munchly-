@@ -30,9 +30,12 @@ import {
 
 const LIVE_URL = 'https://munchly-delivery.vercel.app';
 const VERCEL_URL = 'https://vercel.com/nexus-00c7/munchly-delivery';
+// Keep this in sync with the media query in editor.css.
+const NARROW_QUERY = '(max-width: 980px), (max-height: 600px)';
 
 type Tab = 'ai' | 'colours' | 'style' | 'text' | 'buttons';
 type PreviewPage = '/' | '/restaurants';
+type NarrowView = 'edit' | 'preview';
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Sparkles }> = [
   { id: 'ai', label: 'AI', icon: Sparkles },
@@ -138,6 +141,10 @@ export default function Editor() {
   const [page, setPage] = useState<PreviewPage>('/');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [reloadKey, setReloadKey] = useState(0);
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(NARROW_QUERY).matches,
+  );
+  const [narrowView, setNarrowView] = useState<NarrowView>('preview');
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -145,6 +152,14 @@ export default function Editor() {
   const [publishing, setPublishing] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    const query = window.matchMedia(NARROW_QUERY);
+    const onChange = () => setNarrow(query.matches);
+    onChange();
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -302,7 +317,7 @@ export default function Editor() {
   const statusText = dirty ? 'Unpublished changes' : published ? 'Live on Vercel' : 'Loading…';
 
   return (
-    <div className="studio-shell">
+    <div className={`studio-shell ${narrow ? `is-narrow is-${narrowView}` : ''}`}>
       <header className="studio-top">
         <div className="studio-top-left">
           <span className="studio-brand">
@@ -312,18 +327,25 @@ export default function Editor() {
           <span className="studio-hint">{statusText}</span>
         </div>
         <div className="studio-top-right">
-          <a className="studio-link" href={`${LIVE_URL}${page}`} target="_blank" rel="noreferrer">
+          <a
+            className="studio-link"
+            href={`${LIVE_URL}${page}`}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Open live site"
+            title="Open live site"
+          >
             <ExternalLink size={14} />
-            Open live site
+            <span className="studio-link-label">Open live site</span>
           </a>
-          <a className="studio-link" href={VERCEL_URL} target="_blank" rel="noreferrer">
+          <a className="studio-link" href={VERCEL_URL} target="_blank" rel="noreferrer" aria-label="Vercel" title="Vercel">
             <ExternalLink size={14} />
-            Vercel
+            <span className="studio-link-label">Vercel</span>
           </a>
           {authLoading ? null : user ? (
             <span className="studio-user">
               <span className="studio-dot" />
-              {user.name}
+              <span className="studio-user-name">{user.name}</span>
             </span>
           ) : (
             <button
@@ -350,6 +372,31 @@ export default function Editor() {
       </header>
 
       {note ? <div className={`studio-note ${note.error ? 'studio-note--error' : ''}`}>{note.text}</div> : null}
+
+      {narrow ? (
+        <div className="studio-mode-bar" role="tablist" aria-label="Editor view">
+          <div className="studio-seg studio-seg--wide">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={narrowView === 'edit'}
+              className={narrowView === 'edit' ? 'is-on' : ''}
+              onClick={() => setNarrowView('edit')}
+            >
+              Edit design
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={narrowView === 'preview'}
+              className={narrowView === 'preview' ? 'is-on' : ''}
+              onClick={() => setNarrowView('preview')}
+            >
+              Preview site
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="studio-body">
         <aside className="studio-panel">

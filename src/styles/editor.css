@@ -122,8 +122,26 @@
 .studio-frame { width: 100%; height: 100%; border: none; display: block; background: #fff; }
 .studio-loading { display: grid; place-items: center; height: 100%; padding: 30px; font-size: 13px; color: #9aa6bc; text-align: center; }
 
-@media (max-width: 920px) {
-  .studio-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
-  .studio-panel { border-right: none; border-bottom: 1px solid #232a37; }
+.studio-mode-bar {
+  display: flex; padding: 8px 12px; background: #12161f; border-bottom: 1px solid #232a37;
+}
+
+@media (max-width: 700px) {
+  .studio-top { padding: 8px 10px; gap: 8px; }
+  .studio-top-left, .studio-top-right { gap: 6px; }
+  .studio-pill, .studio-hint, .studio-user-name, .studio-link-label { display: none; }
+  .studio-top-right { flex: 1; justify-content: flex-end; }
+  .studio-btn { padding: 7px 10px; }
+  .studio-link { padding: 6px 7px; }
+}
+
+/* On small or short screens, show one pane at a time. The preview always gets
+   the full height, so the site can never be squeezed to zero height. */
+@media (max-width: 980px), (max-height: 600px) {
+  .studio-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .studio-shell.is-edit .studio-preview { display: none; }
+  .studio-shell.is-preview .studio-panel { display: none; }
+  .studio-panel { border-right: none; }
   .studio-preview-stage { padding: 8px; }
+  .studio-frame-wrap { max-width: 100%; }
 }
