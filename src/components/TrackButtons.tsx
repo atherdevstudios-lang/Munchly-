@@ -1,6 +1,7 @@
 import { Check, ChevronRight, Navigation } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
+import { useUI } from '../context/UIContext';
 import Logo from './Logo';
 
 export function DesktopTrackButton() {
@@ -38,13 +39,14 @@ export function DesktopTrackButton() {
 }
 
 export function Footer() {
+  const { ui, t } = useUI();
   return (
     <footer className="footer">
       <div className="container footer-grid">
         <div className="footer-brand">
           <Logo light />
-          <p>Great food from the kitchens you love, tracked live to your door.</p>
-          <span className="footer-city">Now serving Bengaluru</span>
+          <p>{t('footer.tagline')}</p>
+          <span className="footer-city">{t('footer.city')}</span>
         </div>
         <div className="footer-col">
           <h4>Explore</h4>
@@ -72,7 +74,9 @@ export function Footer() {
         </div>
       </div>
       <div className="container footer-bottom">
-        <span>© {new Date().getFullYear()} Munchly. Made with care in Bengaluru.</span>
+        <span>
+          © {new Date().getFullYear()} {ui.brand.name}. {t('footer.copyright')}
+        </span>
         <span>Live rider tracking · Social sign-in · Four ways to pay</span>
       </div>
     </footer>

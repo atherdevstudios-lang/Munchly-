@@ -2,6 +2,7 @@ import { Leaf, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import RestaurantCard from '../components/RestaurantCard';
+import { useUI } from '../context/UIContext';
 import { api } from '../lib/api';
 import type { Restaurant } from '../types';
 
@@ -11,6 +12,7 @@ interface RestaurantsResponse {
 }
 
 export default function Restaurants() {
+  const { t } = useUI();
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get('q') ?? '';
   const cuisine = searchParams.get('cuisine') ?? 'All';
@@ -103,9 +105,9 @@ export default function Restaurants() {
     <div className="restaurants-page">
       <section className="page-hero page-hero--explore">
         <div className="container">
-          <span className="eyebrow eyebrow--light">Explore Bengaluru</span>
-          <h1>Find your next favourite meal.</h1>
-          <p>Eight great kitchens, hundreds of cravings. Filter by cuisine, rating or delivery time.</p>
+          <span className="eyebrow eyebrow--light">{t('restaurants.eyebrow')}</span>
+          <h1>{t('restaurants.title')}</h1>
+          <p>{t('restaurants.subtitle')}</p>
         </div>
       </section>
 
@@ -117,7 +119,7 @@ export default function Restaurants() {
               type="text"
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Search restaurants, cuisines or areas…"
+              placeholder={t('restaurants.searchPlaceholder')}
               aria-label="Search restaurants"
             />
             {searchInput ? (
@@ -197,7 +199,7 @@ export default function Restaurants() {
             <h3>Could not load restaurants.</h3>
             <p>{error}</p>
             <button type="button" className="btn btn--primary" onClick={() => setReloadKey((key) => key + 1)}>
-              Try again
+              {t('btn.tryAgain')}
             </button>
           </div>
         ) : null}

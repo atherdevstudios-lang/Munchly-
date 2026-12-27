@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import SocialButtons from '../components/SocialButtons';
 import { useApp } from '../context/AppContext';
+import { useUI } from '../context/UIContext';
 import { ApiError, api } from '../lib/api';
 import { formatINR } from '../lib/format';
 import type { Address, Order } from '../types';
@@ -129,6 +130,7 @@ export default function Checkout() {
     orderPlaced,
     notify,
   } = useApp();
+  const { t } = useUI();
 
   const bill = useMemo(() => computeBill(cartSubtotal, couponParam), [cartSubtotal, couponParam]);
 
@@ -204,7 +206,7 @@ export default function Checkout() {
           <h3>Your cart is empty</h3>
           <p>Add a few dishes before heading to checkout.</p>
           <Link to="/restaurants" className="btn btn--primary">
-            Browse restaurants
+            {t('btn.browseRestaurants')}
           </Link>
         </div>
       </div>
@@ -416,7 +418,9 @@ export default function Checkout() {
   };
 
   const payButtonLabel =
-    method === 'cod' ? `Place order · ${formatINR(bill.total)}` : `Pay ${formatINR(bill.total)}`;
+    method === 'cod'
+      ? `${t('btn.placeOrder')} · ${formatINR(bill.total)}`
+      : `${t('btn.pay')} ${formatINR(bill.total)}`;
   const selectedAddress = addresses.find((address) => address.id === selectedAddressId) ?? null;
   const isDemoPayments = !config || config.paymentMode === 'demo';
 

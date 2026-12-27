@@ -1,11 +1,13 @@
 import { MapPin, ShoppingBag } from 'lucide-react';
 import { Link, NavLink } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
+import { useUI } from '../context/UIContext';
 import { formatINR, initials } from '../lib/format';
 import Logo from './Logo';
 
 export default function Navbar() {
   const { user, cartCount, cartSubtotal, openAuth, authLoading } = useApp();
+  const { t } = useUI();
 
   return (
     <header className="navbar">
@@ -17,23 +19,23 @@ export default function Navbar() {
             <MapPin size={17} strokeWidth={2.4} />
           </span>
           <span>
-            <small>Delivering to</small>
-            <strong>Indiranagar, Bengaluru</strong>
+            <small>{t('nav.deliveringTo')}</small>
+            <strong>{t('nav.location')}</strong>
           </span>
         </div>
 
         <nav className="nav-links" aria-label="Primary">
           <NavLink to="/" end className={({ isActive }) => (isActive ? 'is-active' : '')}>
-            Home
+            {t('nav.home')}
           </NavLink>
           <NavLink to="/restaurants" className={({ isActive }) => (isActive ? 'is-active' : '')}>
-            Restaurants
+            {t('nav.restaurants')}
           </NavLink>
           <NavLink to="/favorites" className={({ isActive }) => (isActive ? 'is-active' : '')}>
-            Favourites
+            {t('nav.favourites')}
           </NavLink>
           <NavLink to="/orders" className={({ isActive }) => (isActive ? 'is-active' : '')}>
-            Orders
+            {t('nav.orders')}
           </NavLink>
         </nav>
 
@@ -41,7 +43,7 @@ export default function Navbar() {
           <Link to="/cart" className="nav-cart" aria-label={`Cart, ${cartCount} items`}>
             <ShoppingBag size={18} strokeWidth={2.3} />
             <span className="nav-cart-text">
-              <small>Your cart</small>
+              <small>{t('nav.cartLabel')}</small>
               <strong>{cartCount > 0 ? `${cartCount} item${cartCount > 1 ? 's' : ''} · ${formatINR(cartSubtotal)}` : 'Empty'}</strong>
             </span>
             {cartCount > 0 ? <span className="nav-cart-badge">{cartCount}</span> : null}
@@ -59,7 +61,7 @@ export default function Navbar() {
             </Link>
           ) : (
             <button type="button" className="btn btn--dark btn--sm nav-signin" onClick={() => openAuth()}>
-              Sign in
+              {t('btn.signIn')}
             </button>
           )}
         </div>

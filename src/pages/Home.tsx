@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import DishCard from '../components/DishCard';
 import RestaurantCard from '../components/RestaurantCard';
 import { useApp } from '../context/AppContext';
+import { useUI } from '../context/UIContext';
 import { api } from '../lib/api';
 import type { MenuItem, Restaurant } from '../types';
 
@@ -39,6 +40,7 @@ interface SearchResponse {
 export default function Home() {
   const navigate = useNavigate();
   const { user, notify } = useApp();
+  const { t } = useUI();
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResponse | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -139,17 +141,14 @@ export default function Home() {
           <div className="hero-copy">
             <span className="hero-badge">
               <span className="pulse-dot" />
-              Now delivering across Bengaluru
+              {t('home.badge')}
             </span>
             <h1>
-              Craving something <em>delicious?</em>
+              {t('home.hero.title1')} <em>{t('home.hero.em')}</em>
               <br />
-              It&apos;s at your door in minutes.
+              {t('home.hero.title2')}
             </h1>
-            <p className="hero-lead">
-              From crispy dosas to midnight brownies, order from the best kitchens near you. Then watch your rider
-              arrive live.
-            </p>
+            <p className="hero-lead">{t('home.hero.lead')}</p>
 
             <div className="hero-search-wrap" ref={searchWrapRef}>
               <form className="hero-search" onSubmit={submitSearch} role="search">
@@ -164,7 +163,7 @@ export default function Home() {
                     setSearchOpen(true);
                   }}
                   onFocus={() => setSearchOpen(true)}
-                  placeholder="Search dishes or kitchens…"
+                  placeholder={t('home.searchPlaceholder')}
                   aria-label="Search dishes and restaurants"
                   autoComplete="off"
                 />
@@ -182,7 +181,7 @@ export default function Home() {
                   </button>
                 ) : null}
                 <button type="submit" className="btn btn--primary hero-search-btn">
-                  Find food
+                  {t('btn.findFood')}
                   <ArrowRight size={17} />
                 </button>
               </form>
@@ -264,7 +263,7 @@ export default function Home() {
             </div>
 
             <div className="hero-tags">
-              <span>Popular:</span>
+              <span>{t('home.popular')}</span>
               {['Biryani', 'Pizza', 'Burger', 'Dosa'].map((tag) => (
                 <button
                   key={tag}
@@ -284,8 +283,8 @@ export default function Home() {
                 <span>+</span>
               </div>
               <p>
-                <strong>10k+ happy foodies</strong>
-                <span>Rated 4.8 on average this month</span>
+                <strong>{t('home.proofTitle')}</strong>
+                <span>{t('home.proofSub')}</span>
               </p>
             </div>
           </div>
@@ -300,8 +299,8 @@ export default function Home() {
                 <Star size={18} fill="currentColor" strokeWidth={0} />
               </span>
               <div>
-                <strong>4.8 / 5</strong>
-                <span>10k+ food lovers</span>
+                <strong>{t('home.floatRatingTitle')}</strong>
+                <span>{t('home.floatRatingSub')}</span>
               </div>
             </div>
             <div className="float-card float-card--delivery">
@@ -309,17 +308,17 @@ export default function Home() {
                 <Clock size={18} />
               </span>
               <div>
-                <strong>24 min average</strong>
-                <span>Hot food, tracked live</span>
+                <strong>{t('home.floatDeliveryTitle')}</strong>
+                <span>{t('home.floatDeliverySub')}</span>
               </div>
             </div>
             <div className="float-offer">
-              <span>50%</span>
-              <small>OFF your feast</small>
+              <span>{t('home.offerNum')}</span>
+              <small>{t('home.offerText')}</small>
             </div>
             <div className="float-pill">
               <MapPin size={14} />
-              Indiranagar · Koramangala · HSR
+              {t('home.floatPill')}
             </div>
           </div>
         </div>
@@ -344,10 +343,10 @@ export default function Home() {
       <section className="container section offers-section">
         <div className="section-head">
           <div>
-            <span className="eyebrow">Offers for you</span>
-            <h2>Good food. Better deals.</h2>
+            <span className="eyebrow">{t('home.offersEyebrow')}</span>
+            <h2>{t('home.offersTitle')}</h2>
           </div>
-          <p>Tap a card to copy the code, then apply it in your cart.</p>
+          <p>{t('home.offersSub')}</p>
         </div>
         <div className="offers-grid">
           {OFFERS.map((offer) => (
@@ -379,7 +378,7 @@ export default function Home() {
             <h3>We could not load the menu.</h3>
             <p>{error}</p>
             <button type="button" className="btn btn--primary" onClick={() => setReloadKey((key) => key + 1)}>
-              Try again
+              {t('btn.tryAgain')}
             </button>
           </div>
         </div>
@@ -392,21 +391,21 @@ export default function Home() {
               <div>
                 <span className="eyebrow eyebrow--spark">
                   <Sparkles size={14} />
-                  {suggestions?.personalized ? 'Made for you' : 'Smart picks'}
+                  {suggestions?.personalized ? 'Made for you' : t('home.suggestionsEyebrow')}
                 </span>
                 <h2>{suggestions?.title ?? 'Suggested for you'}</h2>
                 <p className="section-sub">
-                  {suggestions?.subtitle ?? 'Handpicked by food lovers in Bengaluru'}
+                  {suggestions?.subtitle ?? t('home.suggestionsFallbackSub')}
                 </p>
               </div>
               {suggestions?.personalized ? (
                 <span className="personalized-pill">
                   <Heart size={13} fill="currentColor" />
-                  Based on your past orders
+                  {t('home.personalizedPill')}
                 </span>
               ) : (
                 <Link to="/restaurants" className="text-link">
-                  Explore all kitchens
+                  {t('btn.exploreAll')}
                   <ArrowRight size={15} />
                 </Link>
               )}
@@ -426,11 +425,11 @@ export default function Home() {
           <section className="container section restaurants-section">
             <div className="section-head">
               <div>
-                <span className="eyebrow">Popular near you</span>
-                <h2>Kitchens worth craving</h2>
+                <span className="eyebrow">{t('home.restaurantsEyebrow')}</span>
+                <h2>{t('home.restaurantsTitle')}</h2>
               </div>
               <Link to="/restaurants" className="text-link">
-                See all restaurants
+                {t('btn.seeAllRestaurants')}
                 <ArrowRight size={15} />
               </Link>
             </div>
@@ -451,13 +450,13 @@ export default function Home() {
                 <span>🍰</span>
               </span>
               <div>
-                <span className="eyebrow eyebrow--light">Save it for later</span>
-                <h2>Found something you love? Tap the heart.</h2>
-                <p>Your favourite kitchens and dishes stay in one place, ready for your next craving.</p>
+                <span className="eyebrow eyebrow--light">{t('home.favouritesEyebrow')}</span>
+                <h2>{t('home.favouritesTitle')}</h2>
+                <p>{t('home.favouritesText')}</p>
               </div>
               <Link to="/favorites" className="btn btn--light">
                 <Heart size={16} />
-                See your favourites
+                {t('btn.seeFavourites')}
               </Link>
             </div>
           </section>

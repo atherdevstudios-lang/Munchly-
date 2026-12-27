@@ -169,6 +169,13 @@ const SCHEMA = `
     return_to TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS site_ui (
+    id TEXT PRIMARY KEY,
+    config TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+  );
 `;
 
 interface SeedItem {

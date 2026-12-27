@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { db, parseJson } from './db.js';
 import { getSessionUser, registerAuthRoutes } from './auth.js';
+import { registerSiteRoutes } from './site.js';
 import {
   type AddressRow,
   type MenuItemRow,
@@ -732,6 +733,7 @@ app.post('/api/rider/orders/:id/status', async (req, res) => {
 /* ------------------------------- Auth & static ------------------------------- */
 
 registerAuthRoutes(app);
+registerSiteRoutes(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API route not found.' });

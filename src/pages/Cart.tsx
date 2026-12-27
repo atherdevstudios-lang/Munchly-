@@ -4,11 +4,13 @@ import { Link } from 'react-router-dom';
 import QuantityStepper from '../components/QuantityStepper';
 import VegMark from '../components/VegMark';
 import { useApp } from '../context/AppContext';
+import { useUI } from '../context/UIContext';
 import { formatINR } from '../lib/format';
 import { COUPONS, computeBill } from '../../shared/pricing';
 
 export default function Cart() {
   const { cart, cartCount, cartSubtotal, updateQty, notify } = useApp();
+  const { t } = useUI();
   const [couponInput, setCouponInput] = useState('');
   const [appliedCode, setAppliedCode] = useState<string | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export default function Cart() {
           <h1>Your cart is feeling a little empty</h1>
           <p>Good news: hundreds of delicious dishes are just a tap away.</p>
           <Link to="/restaurants" className="btn btn--primary btn--lg">
-            Browse restaurants
+            {t('btn.browseRestaurants')}
             <ArrowRight size={17} />
           </Link>
         </div>
@@ -230,7 +232,7 @@ export default function Cart() {
             </div>
             {bill.discount > 0 ? <p className="bill-saving-note">You are saving {formatINR(bill.discount)} on this order.</p> : null}
             <Link to={checkoutHref} className="btn btn--primary btn--block btn--lg">
-              Proceed to checkout
+              {t('btn.checkout')}
               <ArrowRight size={17} />
             </Link>
             <p className="bill-trust">Pay with Paytm, UPI, card or cash on delivery.</p>
