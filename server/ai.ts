@@ -243,6 +243,7 @@ export async function generateWebsiteAdvice(context: unknown): Promise<AdviceRes
 
 Rules:
 - Use ONLY the numbers in the data below. Never invent numbers, restaurants, cities, pages or features.
+- All money amounts are in Indian rupees (INR). Write amounts with ₹ (for example ₹910), never dollars.
 - If the data is small or has zero values, say so and suggest simple steps to get more data or first orders.
 - Focus on what the owner can do on the website: home page, menu, prices, offers, pictures, delivery areas, sign-in, checkout and speed.
 - Every suggestion must be specific and tied to a number or pattern in the data.
