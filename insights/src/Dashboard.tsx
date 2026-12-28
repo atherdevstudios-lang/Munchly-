@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchAdvice, fetchAnalytics } from './api';
+import { fetchAdvice, fetchAnalytics, sendAdviceChat } from './api';
 import { changeVsPrevious, TrendChart, type Change, type TrendPoint } from './charts';
 import { formatWhen, inr, num, prettyPath } from './format';
-import type { AdviceData, OwnerData, OrderRow, Role, StaffData } from './types';
+import type { AdviceChatMessage, AdviceData, OwnerData, OrderRow, Role, StaffData } from './types';
 
 type Page = 'overview' | 'orders' | 'visitors' | 'logins' | 'locations' | 'revenue' | 'advice';
 type Data = OwnerData | StaffData;
@@ -536,10 +536,19 @@ function RevenuePage({ owner, prevLabel }: { owner: OwnerData; prevLabel: string
   );
 }
 
+// Opens Munchly Studio on the website with the advice ready in the AI box.
+function studioLink(baseUrl: string, prompt: string) {
+  return `${baseUrl}/editor?prompt=${encodeURIComponent(prompt.replace(/\s+/g, ' ').trim().slice(0, 600))}`;
+}
+
 function AdvicePage({ baseUrl, password, days }: { baseUrl: string; password: string; days: number }) {
   const [advice, setAdvice] = useState<AdviceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [chat, setChat] = useState<AdviceChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatError, setChatError] = useState('');
 
   const load = useCallback(
     async (refresh: boolean) => {
@@ -560,6 +569,24 @@ function AdvicePage({ baseUrl, password, days }: { baseUrl: string; password: st
   useEffect(() => {
     void load(false);
   }, [load]);
+
+  const sendChat = useCallback(async () => {
+    const text = chatInput.trim();
+    if (!text || chatBusy) return;
+    const next: AdviceChatMessage[] = [...chat, { role: 'user', content: text.slice(0, 1200) }];
+    setChat(next);
+    setChatInput('');
+    setChatBusy(true);
+    setChatError('');
+    try {
+      const reply = await sendAdviceChat(baseUrl, password, days, next.slice(-12));
+      setChat((prev) => [...prev, { role: 'assistant', content: reply }]);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'The AI could not answer. Try again.');
+    } finally {
+      setChatBusy(false);
+    }
+  }, [baseUrl, password, days, chat, chatInput, chatBusy]);
 
   return (
     <div className="page-stack">
@@ -620,15 +647,91 @@ function AdvicePage({ baseUrl, password, days }: { baseUrl: string; password: st
                 <div className="advice-action">
                   <strong>Do this:</strong> {item.action}
                 </div>
+                <a
+                  className="btn primary small apply-btn"
+                  href={studioLink(baseUrl, `Apply this advice to my Munchly website: ${item.title}. ${item.action}`)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Apply in Munchly Studio →
+                </a>
               </article>
             ))}
           </div>
           <p className="info-note">
-            The AI only reads your dashboard numbers. It does not change your website. Use Munchly Studio to apply
-            design changes.
+            The AI only reads your dashboard numbers. It does not change your website by itself. Click Apply in
+            Munchly Studio to open the editor with the advice ready. Sign in to Studio and publish to make it live.
           </p>
         </>
       )}
+
+      <div className="card advice-chat">
+        <div className="card-head">
+          <h3>Ask the AI</h3>
+          <span className="muted">Uses the last {days} days</span>
+        </div>
+        <p className="info-note">
+          Type a question about your website numbers. Ask for more ideas, a plan for a page, or why a number
+          changed.
+        </p>
+        {chat.length > 0 && (
+          <div className="chat-list" aria-live="polite">
+            {chat.map((message, index) => (
+              <div className={`chat-msg ${message.role}`} key={index}>
+                <span className="chat-who">{message.role === 'user' ? 'You' : 'AI'}</span>
+                <p>{message.content}</p>
+                {message.role === 'assistant' && (
+                  <a
+                    className="chat-apply"
+                    href={studioLink(baseUrl, message.content)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Apply in Munchly Studio →
+                  </a>
+                )}
+              </div>
+            ))}
+            {chatBusy && (
+              <div className="chat-msg assistant">
+                <span className="chat-who">AI</span>
+                <p>Thinking…</p>
+              </div>
+            )}
+          </div>
+        )}
+        {chatError && (
+          <div className="form-error" role="alert">
+            {chatError}
+          </div>
+        )}
+        <form
+          className="chat-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendChat();
+          }}
+        >
+          <textarea
+            className="chat-input"
+            value={chatInput}
+            onChange={(event) => setChatInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                void sendChat();
+              }
+            }}
+            placeholder="Ask the AI, for example: How can I get more first orders?"
+            rows={2}
+            maxLength={1200}
+            aria-label="Ask the AI"
+          />
+          <button className="btn primary" type="submit" disabled={chatBusy || !chatInput.trim()}>
+            {chatBusy ? 'Sending…' : 'Ask AI'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

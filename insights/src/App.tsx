@@ -63,7 +63,8 @@ function ConnectScreen({ initialUrl, onConnected }: { initialUrl: string; onConn
           <span className="step-tag">Step 1 of 2</span>
           <h1>Which website do you want to see?</h1>
           <p className="lead">
-            Enter the link of your Munchly website. This dashboard reads its orders, visitors, sign-ins and revenue.
+            Enter the link of your Munchly website. Any link from your Vercel team works. This dashboard reads
+            its orders, visitors, sign-ins and revenue.
           </p>
           <label className="field">
             <span>Website URL</span>
@@ -88,7 +89,7 @@ function ConnectScreen({ initialUrl, onConnected }: { initialUrl: string; onConn
             {busy ? 'Checking website…' : 'Connect website'}
           </button>
           <p className="fine-print">
-            Use the link of your live Munchly site. The link must be live and run the latest Munchly server.
+            Use any link from your Vercel team, for example munchly-delivery.vercel.app or a preview link.
           </p>
         </form>
       </div>

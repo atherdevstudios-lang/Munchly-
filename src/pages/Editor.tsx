@@ -59,6 +59,17 @@ function cloneUI(ui: SiteUI): SiteUI {
   return JSON.parse(JSON.stringify(ui)) as SiteUI;
 }
 
+// Insights can open the editor with a ready prompt: /editor?prompt=...
+function readPromptFromLink(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const value = new URLSearchParams(window.location.search).get('prompt') || '';
+    return value.replace(/\s+/g, ' ').trim().slice(0, 1200);
+  } catch {
+    return '';
+  }
+}
+
 function ColorRow({
   label,
   value,
@@ -147,7 +158,7 @@ export default function Editor() {
     () => typeof window !== 'undefined' && window.matchMedia(NARROW_QUERY).matches,
   );
   const [narrowView, setNarrowView] = useState<NarrowView>('preview');
-  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiPrompt, setAiPrompt] = useState(readPromptFromLink);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiMessage, setAiMessage] = useState<string | null>(null);

@@ -289,6 +289,44 @@ Rules:
   };
 }
 
+export interface AdviceChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+// Answers a follow-up question from the owner about the website data. Text only.
+export async function generateAdviceChat(context: unknown, messages: AdviceChatMessage[]): Promise<string> {
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  if (!key) throw new Error('AI is not set up on this server yet.');
+
+  const system = `You are the growth analyst for "Munchly", a food-delivery website. The owner asks you follow-up questions about the website, its visitors, orders, logins and revenue. You help the owner improve the website.
+
+Rules:
+- Use ONLY the numbers in the data below. Never invent numbers, restaurants, cities, pages or features. If the data does not answer the question, say so.
+- All money amounts are in Indian rupees (INR). Write amounts with ₹ (for example ₹910), never dollars.
+- Write in simple English. Short sentences. No jargon.
+- Give practical steps the owner can do on the website: home page, menu, prices, offers, pictures, delivery areas, sign-in, checkout and speed.
+- When the owner asks for a design or text change, tell them to click "Apply in Munchly Studio".
+- Keep each answer under 150 words.
+- Reply with ONLY a JSON object in this shape: {"reply":"<your answer>"}`;
+
+  const transcript = messages
+    .map((message) => `${message.role === 'user' ? 'Owner' : 'Assistant'}: ${message.content}`)
+    .join('\n');
+  const userMessage = `Website data (JSON):\n${JSON.stringify(context)}\n\nConversation:\n${transcript}\n\nReply to the owner's last message.`;
+  const raw = key.startsWith('AIza')
+    ? await callGemini(key, system, userMessage)
+    : await callOpenRouter(key, system, userMessage);
+  const parsed = parseModelJson(raw);
+  const rawReply = parsed && typeof parsed.reply === 'string' ? parsed.reply : '';
+  const reply = rawReply.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
+  if (!reply) {
+    console.error('[ai] unreadable chat reply:', JSON.stringify(raw.slice(0, 300)));
+    throw new Error('The AI reply could not be read. Please try again.');
+  }
+  return reply;
+}
+
 async function callGemini(key: string, system: string, user: string): Promise<string> {
   const model = (process.env.AI_MODEL || 'gemini-2.5-flash').trim();
   let res: Response;

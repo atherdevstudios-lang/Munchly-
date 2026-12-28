@@ -2,7 +2,7 @@ import type { Express, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { db, parseJson } from './db.js';
 import type { OrderRow } from './serializers.js';
-import { aiConfigured, generateWebsiteAdvice, type AdviceResult } from './ai.js';
+import { aiConfigured, generateAdviceChat, generateWebsiteAdvice, type AdviceChatMessage, type AdviceResult } from './ai.js';
 
 // Lightweight first-party analytics for the Munchly Insights dashboard.
 // The site records page visits and sign-ins here. Orders and revenue are read
@@ -407,6 +407,52 @@ async function buildAdviceContext(days: number, site: string) {
 const adviceCache = new Map<number, { at: number; data: AdviceResult }>();
 const ADVICE_TTL_MS = 5 * 60 * 1000;
 
+/* --------------------------- Team-wide site links --------------------------- */
+
+// The Insights app can connect through any link of the Vercel team.
+// We ask Vercel which project owns the link, then use the public site that runs this server.
+const VERCEL_TEAM_ID = (process.env.VERCEL_TEAM_ID || 'team_AybkVxzeX5wX9aQVey8tRrF1').trim();
+const TEAM_SITE_URL = (process.env.MUNCHLY_SITE_URL || 'https://munchly-delivery.vercel.app').replace(/\/+$/, '');
+
+async function siteHasStudio(baseUrl: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${baseUrl}/api/studio/info`, {
+      signal: AbortSignal.timeout(6000),
+      cache: 'no-store',
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { studio?: boolean };
+    return data.studio === true;
+  } catch {
+    return false;
+  }
+}
+
+async function lookupTeamDeployment(host: string): Promise<{ name: string; aliases: string[] } | null> {
+  const token = (process.env.VERCEL_TOKEN || '').trim();
+  if (!token) return null;
+  try {
+    const res = await fetch(
+      `https://api.vercel.com/v13/deployments/${encodeURIComponent(host)}?teamId=${encodeURIComponent(VERCEL_TEAM_ID)}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+        cache: 'no-store',
+      },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { name?: unknown; alias?: unknown };
+    const name = typeof data.name === 'string' ? data.name : '';
+    if (!name) return null;
+    const aliases = Array.isArray(data.alias)
+      ? data.alias.filter((item): item is string => typeof item === 'string')
+      : [];
+    return { name, aliases };
+  } catch {
+    return null;
+  }
+}
+
 /* --------------------------------- Routes --------------------------------- */
 
 export function registerAnalyticsRoutes(app: Express) {
@@ -482,6 +528,110 @@ export function registerAnalyticsRoutes(app: Express) {
       return res.json({ ...data, days, generatedAt: new Date().toISOString(), cached: false });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The AI could not analyse the data. Try again.';
+      return res.status(502).json({ error: message.slice(0, 260) });
+    }
+  });
+
+  // Connect any link from the Vercel team to the live website that runs this server.
+  app.post('/api/studio/resolve', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const raw = typeof req.body?.url === 'string' ? req.body.url.trim().slice(0, 300) : '';
+    if (!raw) return res.status(400).json({ error: 'Enter your website URL.' });
+    const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(withScheme);
+    } catch {
+      return res.status(400).json({ error: 'Enter a valid website URL.' });
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return res.status(400).json({ error: 'Enter a valid website URL.' });
+    }
+    const siteUrl = parsed.origin;
+    const host = parsed.hostname.toLowerCase();
+
+    // 1. The link itself runs the Munchly Studio server.
+    if (await siteHasStudio(siteUrl)) {
+      return res.json({ ok: true, baseUrl: siteUrl, siteUrl, project: null, mapped: false });
+    }
+
+    // 2. Otherwise ask Vercel whether the link belongs to the team.
+    if (!host.endsWith('.vercel.app')) {
+      return res.status(422).json({ error: 'This website is not connected to Munchly Studio.' });
+    }
+    const deployment = await lookupTeamDeployment(host);
+    if (!deployment) {
+      return res.status(422).json({ error: 'This link is not part of your Vercel team.' });
+    }
+    if (deployment.name === 'munchly-insights') {
+      return res.status(422).json({ error: 'That is the Munchly Insights dashboard. Enter a Munchly website link.' });
+    }
+
+    // Prefer a public production link of the same project (skip protected and branch links).
+    const candidates = deployment.aliases
+      .filter((alias) => alias !== host)
+      .sort((a, b) => {
+        const score = (alias: string) => (alias.includes('-git-') || alias.includes('-nexus-') ? 1 : 0);
+        return score(a) - score(b) || Number(b === `${deployment.name}.vercel.app`) - Number(a === `${deployment.name}.vercel.app`);
+      });
+    for (const alias of candidates) {
+      const candidateUrl = `https://${alias}`;
+      if (await siteHasStudio(candidateUrl)) {
+        return res.json({
+          ok: true,
+          baseUrl: candidateUrl,
+          siteUrl,
+          project: deployment.name,
+          mapped: candidateUrl !== siteUrl,
+        });
+      }
+      // Protected or old links cost one extra try each. Stop after the first two.
+      if (candidates.indexOf(alias) >= 1) break;
+    }
+
+    // 3. Older team projects have no Studio server. Use the team's live Munchly site instead.
+    if (await siteHasStudio(TEAM_SITE_URL)) {
+      return res.json({ ok: true, baseUrl: TEAM_SITE_URL, siteUrl, project: deployment.name, mapped: true });
+    }
+    return res.status(422).json({ error: 'This website is not connected to Munchly Studio.' });
+  });
+
+  // AI advisor chat: answers the owner's follow-up questions with the same numbers. Owner only.
+  app.post('/api/studio/advice/chat', async (req, res) => {
+    const key = req.header('x-studio-key') || '';
+    if (key !== studioPassword()) {
+      return res.status(401).json({ error: 'Please sign in first.' });
+    }
+    if (req.query.role !== 'owner') {
+      return res.status(403).json({ error: 'AI advice is only for the owner sign-in.' });
+    }
+    if (!aiConfigured()) {
+      return res.status(503).json({ error: 'AI is not set up yet. Add GEMINI_API_KEY to the server environment.' });
+    }
+    const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+    const messages: AdviceChatMessage[] = [];
+    for (const item of rawMessages.slice(-12)) {
+      if (!item || typeof item !== 'object') continue;
+      const role = (item as { role?: unknown }).role;
+      const content =
+        typeof (item as { content?: unknown }).content === 'string'
+          ? (item as { content: string }).content.trim().slice(0, 1200)
+          : '';
+      if ((role === 'user' || role === 'assistant') && content) messages.push({ role, content });
+    }
+    if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+      return res.status(400).json({ error: 'Type a question for the AI first.' });
+    }
+    const rawDays = Math.trunc(Number(req.query.days));
+    const days = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, rawDays)) : 14;
+    try {
+      const site = typeof req.body?.site === 'string' ? req.body.site.slice(0, 180) : '';
+      const context = await buildAdviceContext(days, site);
+      const reply = await generateAdviceChat(context, messages);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ reply, days });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The AI could not answer. Try again.';
       return res.status(502).json({ error: message.slice(0, 260) });
     }
   });

@@ -104,6 +104,11 @@ export interface AdviceSuggestion {
   priority: 'high' | 'medium' | 'low';
 }
 
+export interface AdviceChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface AdviceData {
   headline: string;
   summary: string;
