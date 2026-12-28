@@ -176,6 +176,24 @@ const SCHEMA = `
     updated_at TEXT NOT NULL,
     updated_by TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS site_events (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    path TEXT,
+    visitor_id TEXT,
+    session_id TEXT,
+    user_id TEXT,
+    provider TEXT,
+    city TEXT,
+    region TEXT,
+    country TEXT,
+    lat REAL,
+    lng REAL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_site_events_type_created ON site_events (type, created_at);
 `;
 
 interface SeedItem {

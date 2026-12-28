@@ -3,6 +3,7 @@ import type { Express, Request, Response } from 'express';
 import { db } from './db.js';
 import { type AddressRow, type UserRow, mapAddress, mapUser } from './serializers.js';
 import { computeBill } from '../shared/pricing.js';
+import { recordLogin } from './analytics.js';
 
 export const SESSION_COOKIE = 'munchly_session';
 type ProviderName = 'google' | 'microsoft' | 'apple';
@@ -360,6 +361,7 @@ export async function handleOAuthCallback(req: Request, res: Response) {
     const profile = await exchangeCode(provider, code, redirectUri, appleUserName);
     const user = await upsertSocialUser(provider, profile.email, profile.name, profile.avatar);
     await createSession(res, user.id);
+    await recordLogin(req, user.id, provider);
     return res.redirect(withQuery(saved.returnTo, 'signedin', '1'));
   } catch (error) {
     console.error('[auth] OAuth callback failed:', error instanceof Error ? error.message : error);
@@ -409,6 +411,7 @@ export function registerAuthRoutes(app: Express) {
       // Working demo sign-in when real provider keys are not configured.
       const user = await ensureDemoUser(provider);
       await createSession(res, user.id);
+      await recordLogin(req, user.id, provider);
       return res.redirect(withQuery(returnTo, 'signedin', '1'));
     }
 

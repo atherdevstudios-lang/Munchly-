@@ -1,4 +1,5 @@
-import { Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import Cart from './pages/Cart';
 import Checkout from './pages/Checkout';
@@ -13,7 +14,52 @@ import RestaurantDetail from './pages/RestaurantDetail';
 import Restaurants from './pages/Restaurants';
 import RiderConsole from './pages/RiderConsole';
 
+// First-party visitor tracking. Each page view is sent to the Munchly API so the
+// Insights dashboard can show visitors and their approximate location.
+let lastVisitKey = '';
+
+function makeId(prefix: string) {
+  const random =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}_${random}`;
+}
+
+function getStoredId(storage: Storage, key: string, prefix: string) {
+  try {
+    const existing = storage.getItem(key);
+    if (existing) return existing;
+    const id = makeId(prefix);
+    storage.setItem(key, id);
+    return id;
+  } catch {
+    return makeId(prefix);
+  }
+}
+
+function useVisitTracking() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (pathname.startsWith('/editor') || pathname.startsWith('/rider') || pathname.startsWith('/api')) return;
+    const visitorId = getStoredId(window.localStorage, 'munchly_visitor_id', 'v');
+    const sessionId = getStoredId(window.sessionStorage, 'munchly_visit_session', 's');
+    const visitKey = `${sessionId}:${pathname}`;
+    if (visitKey === lastVisitKey) return;
+    lastVisitKey = visitKey;
+    void fetch('/api/analytics/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitorId, sessionId, path: pathname }),
+      keepalive: true,
+    }).catch(() => {
+      // Visitor tracking must never break the page.
+    });
+  }, [pathname]);
+}
+
 export default function App() {
+  useVisitTracking();
   return (
     <Routes>
       <Route path="/editor" element={<Editor />} />

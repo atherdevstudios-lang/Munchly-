@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { db, parseJson } from './db.js';
 import { getSessionUser, registerAuthRoutes } from './auth.js';
 import { readPublishedUi, registerSiteRoutes } from './site.js';
+import { registerAnalyticsRoutes } from './analytics.js';
 import { applyDishPatch } from '../shared/site.js';
 import {
   type AddressRow,
@@ -748,6 +749,7 @@ app.post('/api/rider/orders/:id/status', async (req, res) => {
 
 registerAuthRoutes(app);
 registerSiteRoutes(app);
+registerAnalyticsRoutes(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API route not found.' });
