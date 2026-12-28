@@ -97,6 +97,23 @@ export interface OwnerData {
   revenueByRestaurant: RestaurantRevenueRow[];
 }
 
+export interface AdviceSuggestion {
+  title: string;
+  detail: string;
+  action: string;
+  priority: 'high' | 'medium' | 'low';
+}
+
+export interface AdviceData {
+  headline: string;
+  summary: string;
+  suggestions: AdviceSuggestion[];
+  focus: string;
+  days: number;
+  generatedAt?: string;
+  cached?: boolean;
+}
+
 export interface StaffData {
   role: 'staff';
   days: number;

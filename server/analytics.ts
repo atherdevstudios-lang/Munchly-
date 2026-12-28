@@ -2,6 +2,7 @@ import type { Express, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { db, parseJson } from './db.js';
 import type { OrderRow } from './serializers.js';
+import { aiConfigured, generateWebsiteAdvice, type AdviceResult } from './ai.js';
 
 // Lightweight first-party analytics for the Munchly Insights dashboard.
 // The site records page visits and sign-ins here. Orders and revenue are read
@@ -344,6 +345,68 @@ async function buildSummary(days: number, role: Role) {
   };
 }
 
+/* ----------------------------- AI website advice ----------------------------- */
+
+// The AI reads aggregate numbers only. Customer names and emails stay out of the prompt.
+async function buildAdviceContext(days: number, site: string) {
+  const summary = await buildSummary(days, 'owner');
+  if (summary.role !== 'owner') throw new Error('Could not read the website data.');
+
+  const percent = (current: number, previous: number) =>
+    previous > 0 ? Math.round(((current - previous) / previous) * 100) : null;
+
+  const statusCounts = new Map<string, number>();
+  const paymentCounts = new Map<string, number>();
+  const itemCounts = new Map<string, number>();
+  const customerCounts = new Map<string, number>();
+  for (const order of summary.orders) {
+    statusCounts.set(order.status, (statusCounts.get(order.status) ?? 0) + 1);
+    paymentCounts.set(order.paymentMethod, (paymentCounts.get(order.paymentMethod) ?? 0) + 1);
+    customerCounts.set(order.customerName, (customerCounts.get(order.customerName) ?? 0) + 1);
+    for (const item of order.items) itemCounts.set(item.name, (itemCounts.get(item.name) ?? 0) + item.qty);
+  }
+
+  const topItems = Array.from(itemCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([name, qty]) => ({ name, qty }));
+
+  return {
+    website: site || 'Munchly website',
+    rangeDays: days,
+    totals: summary.totals,
+    previousPeriod: summary.previous,
+    changePercent: {
+      visitors: percent(summary.totals.visitors, summary.previous.visitors),
+      visits: percent(summary.totals.visits, summary.previous.visits),
+      logins: percent(summary.totals.logins, summary.previous.logins),
+      orders: percent(summary.totals.orders, summary.previous.orders),
+      revenue: percent(summary.totals.revenue, summary.previous.revenue),
+    },
+    daily: summary.daily.map((day) => ({
+      date: day.date,
+      visitors: day.visitors,
+      pageViews: day.visits,
+      logins: day.logins,
+      orders: day.orders,
+      revenue: day.revenue,
+    })),
+    topCities: summary.cities.slice(0, 8),
+    orderAreas: summary.areas.slice(0, 8),
+    topPages: summary.topPages,
+    revenueByRestaurant: summary.revenueByRestaurant.slice(0, 8),
+    orderStatusCounts: Object.fromEntries(statusCounts),
+    paymentMethods: Object.fromEntries(paymentCounts),
+    topOrderedItems: topItems,
+    repeatCustomers: Array.from(customerCounts.values()).filter((count) => count > 1).length,
+    distinctOrderingCustomers: customerCounts.size,
+    hasLocationData: summary.cities.length > 0,
+  };
+}
+
+const adviceCache = new Map<number, { at: number; data: AdviceResult }>();
+const ADVICE_TTL_MS = 5 * 60 * 1000;
+
 /* --------------------------------- Routes --------------------------------- */
 
 export function registerAnalyticsRoutes(app: Express) {
@@ -388,6 +451,39 @@ export function registerAnalyticsRoutes(app: Express) {
     const summary = await buildSummary(days, role);
     res.setHeader('Cache-Control', 'no-store');
     return res.json(summary);
+  });
+
+  // AI advisor: reads the owner summary and returns website improvement ideas. Owner only.
+  app.post('/api/studio/advice', async (req, res) => {
+    const key = req.header('x-studio-key') || '';
+    if (key !== studioPassword()) {
+      return res.status(401).json({ error: 'Please sign in first.' });
+    }
+    if (req.query.role !== 'owner') {
+      return res.status(403).json({ error: 'AI advice is only for the owner sign-in.' });
+    }
+    if (!aiConfigured()) {
+      return res.status(503).json({ error: 'AI is not set up yet. Add GEMINI_API_KEY to the server environment.' });
+    }
+    const rawDays = Math.trunc(Number(req.query.days));
+    const days = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, rawDays)) : 14;
+    const refresh = req.body?.refresh === true;
+    const cached = adviceCache.get(days);
+    if (!refresh && cached && Date.now() - cached.at < ADVICE_TTL_MS) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ ...cached.data, days, cached: true });
+    }
+    try {
+      const site = typeof req.body?.site === 'string' ? req.body.site.slice(0, 180) : '';
+      const context = await buildAdviceContext(days, site);
+      const data = await generateWebsiteAdvice(context);
+      adviceCache.set(days, { at: Date.now(), data });
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ ...data, days, generatedAt: new Date().toISOString(), cached: false });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The AI could not analyse the data. Try again.';
+      return res.status(502).json({ error: message.slice(0, 260) });
+    }
   });
 
   app.post('/api/analytics/visit', async (req, res) => {

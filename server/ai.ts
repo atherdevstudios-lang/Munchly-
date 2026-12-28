@@ -213,6 +213,81 @@ async function callOpenRouter(key: string, system: string, user: string): Promis
   throw new Error(`The AI designer could not answer: ${lastError}`.slice(0, 240));
 }
 
+/* ----------------------------- Insights advice ----------------------------- */
+
+export interface AdviceSuggestion {
+  title: string;
+  detail: string;
+  action: string;
+  priority: 'high' | 'medium' | 'low';
+}
+
+export interface AdviceResult {
+  headline: string;
+  summary: string;
+  suggestions: AdviceSuggestion[];
+  focus: string;
+}
+
+function cleanAdviceText(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+}
+
+// Reads the website's own analytics numbers and returns improvement ideas as JSON.
+// It only gives advice. It never changes the website, catalog or orders.
+export async function generateWebsiteAdvice(context: unknown): Promise<AdviceResult> {
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  if (!key) throw new Error('AI is not set up on this server yet.');
+
+  const system = `You are the growth analyst for "Munchly", a food-delivery website. You read the website's own analytics (visitors, page views, sign-ins, orders, revenue, locations) and give the owner clear, practical ideas to improve the website and get more orders.
+
+Rules:
+- Use ONLY the numbers in the data below. Never invent numbers, restaurants, cities, pages or features.
+- If the data is small or has zero values, say so and suggest simple steps to get more data or first orders.
+- Focus on what the owner can do on the website: home page, menu, prices, offers, pictures, delivery areas, sign-in, checkout and speed.
+- Every suggestion must be specific and tied to a number or pattern in the data.
+- Write in simple English. Short sentences. No jargon.
+- Reply with ONLY a JSON object in this shape:
+{"headline":"<one short sentence with the main finding>","summary":"<2 to 4 short sentences about what the data shows>","suggestions":[{"title":"<short action title>","detail":"<why, with the number from the data>","action":"<exact step the owner can take on the website>","priority":"high|medium|low"}],"focus":"<one short sentence: the first thing to do>"}
+- Give 3 to 5 suggestions. Order them by impact. Use "high", "medium" or "low" for priority.
+- Keep the reply compact and valid JSON.`;
+
+  const userMessage = `Analyse this data from the Munchly website and give improvement ideas:\n${JSON.stringify(context)}`;
+  const raw = key.startsWith('AIza')
+    ? await callGemini(key, system, userMessage)
+    : await callOpenRouter(key, system, userMessage);
+  const parsed = parseModelJson(raw);
+  if (!parsed) {
+    console.error('[ai] unreadable advice reply:', JSON.stringify(raw.slice(0, 400)));
+    throw new Error('The AI reply could not be read. Please try again.');
+  }
+
+  const rawSuggestions = Array.isArray(parsed.suggestions) ? parsed.suggestions : [];
+  const suggestions: AdviceSuggestion[] = [];
+  for (const item of rawSuggestions.slice(0, 6)) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const title = cleanAdviceText(row.title, 90);
+    const detail = cleanAdviceText(row.detail, 260);
+    const action = cleanAdviceText(row.action, 260);
+    if (!title || !detail) continue;
+    const priority = row.priority === 'high' || row.priority === 'low' ? row.priority : 'medium';
+    suggestions.push({ title, detail, action: action || 'Use Munchly Studio to apply this change.', priority });
+    if (suggestions.length >= 5) break;
+  }
+  if (suggestions.length === 0) {
+    console.error('[ai] advice reply had no suggestions:', JSON.stringify(raw.slice(0, 300)));
+    throw new Error('The AI reply could not be read. Please try again.');
+  }
+
+  return {
+    headline: cleanAdviceText(parsed.headline, 140) || 'Here is what your website data shows.',
+    summary: cleanAdviceText(parsed.summary, 700),
+    suggestions,
+    focus: cleanAdviceText(parsed.focus, 220),
+  };
+}
+
 async function callGemini(key: string, system: string, user: string): Promise<string> {
   const model = (process.env.AI_MODEL || 'gemini-2.5-flash').trim();
   let res: Response;

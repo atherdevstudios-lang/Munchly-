@@ -200,6 +200,7 @@ function SignInScreen({
               </p>
               <label className="field">
                 <span>Password</span>
+                <input type="text" name="username" value={role} autoComplete="username" readOnly hidden />
                 <input
                   type="password"
                   value={password}

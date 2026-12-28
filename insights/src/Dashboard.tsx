@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchAnalytics } from './api';
+import { fetchAdvice, fetchAnalytics } from './api';
 import { changeVsPrevious, TrendChart, type Change, type TrendPoint } from './charts';
 import { formatWhen, inr, num, prettyPath } from './format';
-import type { OwnerData, OrderRow, Role, StaffData } from './types';
+import type { AdviceData, OwnerData, OrderRow, Role, StaffData } from './types';
 
-type Page = 'overview' | 'orders' | 'visitors' | 'logins' | 'locations' | 'revenue';
+type Page = 'overview' | 'orders' | 'visitors' | 'logins' | 'locations' | 'revenue' | 'advice';
 type Data = OwnerData | StaffData;
 
 const OWNER_PAGES: Array<{ id: Page; label: string }> = [
@@ -14,6 +14,7 @@ const OWNER_PAGES: Array<{ id: Page; label: string }> = [
   { id: 'logins', label: 'Logins' },
   { id: 'locations', label: 'Locations' },
   { id: 'revenue', label: 'Revenue' },
+  { id: 'advice', label: 'AI Advice' },
 ];
 
 function DeltaBadge({ change }: { change: Change }) {
@@ -535,12 +536,117 @@ function RevenuePage({ owner, prevLabel }: { owner: OwnerData; prevLabel: string
   );
 }
 
-function renderOwnerPage(page: Page, owner: OwnerData, prevLabel: string) {
+function AdvicePage({ baseUrl, password, days }: { baseUrl: string; password: string; days: number }) {
+  const [advice, setAdvice] = useState<AdviceData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const load = useCallback(
+    async (refresh: boolean) => {
+      setLoading(true);
+      setError('');
+      try {
+        const result = await fetchAdvice(baseUrl, password, days, refresh);
+        setAdvice(result);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'The AI could not analyse the data. Try again.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [baseUrl, password, days],
+  );
+
+  useEffect(() => {
+    void load(false);
+  }, [load]);
+
+  return (
+    <div className="page-stack">
+      <div className="card advice-hero">
+        <div className="advice-hero-text">
+          <span className="ai-tag">AI</span>
+          <h2>AI website advisor</h2>
+          <p>
+            It reads your visitors, orders, logins and revenue for the last {days} days. Then it tells you what to
+            improve on your website.
+          </p>
+        </div>
+        <button className="btn primary" type="button" onClick={() => void load(true)} disabled={loading}>
+          {loading ? 'Analysing…' : advice ? 'Analyse again' : 'Analyse my website'}
+        </button>
+      </div>
+
+      {loading && !advice && (
+        <div className="card state-card">AI is reading your website data… This can take a few seconds.</div>
+      )}
+
+      {error && (
+        <div className="card state-card error-state" role="alert">
+          <p>{error}</p>
+          <button className="btn primary small" type="button" onClick={() => void load(true)} disabled={loading}>
+            Try again
+          </button>
+        </div>
+      )}
+
+      {!error && advice && (
+        <>
+          {loading && <div className="refresh-note">Getting fresh advice…</div>}
+          <div className="card advice-result">
+            <div className="advice-result-head">
+              <div>
+                <span className="stat-label">Main finding · last {days} days</span>
+                <h2>{advice.headline}</h2>
+              </div>
+              {advice.generatedAt && <span className="muted">Made {formatWhen(advice.generatedAt)}</span>}
+            </div>
+            {advice.summary && <p className="advice-summary">{advice.summary}</p>}
+            {advice.focus && (
+              <div className="advice-focus">
+                <strong>Start here:</strong> {advice.focus}
+              </div>
+            )}
+          </div>
+          <div className="advice-list">
+            {advice.suggestions.map((item, index) => (
+              <article className={`card advice-card priority-${item.priority}`} key={`${item.title}-${index}`}>
+                <div className="advice-card-head">
+                  <span className="advice-num">{index + 1}</span>
+                  <h3>{item.title}</h3>
+                  <span className={`priority ${item.priority}`}>{item.priority} priority</span>
+                </div>
+                <p className="advice-detail">{item.detail}</p>
+                <div className="advice-action">
+                  <strong>Do this:</strong> {item.action}
+                </div>
+              </article>
+            ))}
+          </div>
+          <p className="info-note">
+            The AI only reads your dashboard numbers. It does not change your website. Use Munchly Studio to apply
+            design changes.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function renderOwnerPage(
+  page: Page,
+  owner: OwnerData,
+  prevLabel: string,
+  ctx: { baseUrl: string; password: string; days: number },
+) {
   if (page === 'overview') return <OwnerOverview owner={owner} prevLabel={prevLabel} />;
   if (page === 'orders') return <OrdersPage data={owner} prevLabel={prevLabel} staff={false} />;
   if (page === 'visitors') return <VisitorsPage owner={owner} prevLabel={prevLabel} />;
   if (page === 'logins') return <LoginsPage owner={owner} prevLabel={prevLabel} />;
   if (page === 'locations') return <LocationsPage owner={owner} prevLabel={prevLabel} />;
+  if (page === 'advice') {
+    return <AdvicePage key={ctx.days} baseUrl={ctx.baseUrl} password={ctx.password} days={ctx.days} />;
+  }
   return <RevenuePage owner={owner} prevLabel={prevLabel} />;
 }
 
@@ -649,7 +755,8 @@ export default function Dashboard({ baseUrl, role, password, onSignOut, onChange
       {!error && data && (
         <>
           {loading && <div className="refresh-note">Updating…</div>}
-          {role === 'owner' && data.role === 'owner' && renderOwnerPage(activePage, data, prevLabel)}
+          {role === 'owner' && data.role === 'owner' &&
+            renderOwnerPage(activePage, data, prevLabel, { baseUrl, password, days })}
           {role === 'staff' && data.role === 'staff' && <OrdersPage data={data} prevLabel={prevLabel} staff />}
         </>
       )}

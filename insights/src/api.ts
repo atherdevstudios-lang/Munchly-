@@ -1,4 +1,4 @@
-import type { OwnerData, Role, StaffData } from './types';
+import type { AdviceData, OwnerData, Role, StaffData } from './types';
 
 function timer(ms: number) {
   const controller = new AbortController();
@@ -60,6 +60,47 @@ export async function loginStudio(baseUrl: string, role: Role, password: string)
   }
   if (res.status === 401) throw new Error('Wrong password. Try again.');
   if (!res.ok) throw new Error('Sign-in failed. Please try again.');
+}
+
+// Ask the website's AI advisor for improvement ideas. Owner sign-in only.
+export async function fetchAdvice(
+  baseUrl: string,
+  password: string,
+  days: number,
+  refresh = false,
+): Promise<AdviceData> {
+  const t = timer(40000);
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}/api/studio/advice?days=${days}&role=owner`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-studio-key': password },
+      body: JSON.stringify({ site: baseUrl, refresh }),
+      cache: 'no-store',
+      signal: t.signal,
+    });
+  } catch {
+    throw new Error('The AI took too long to answer. Check your connection and try again.');
+  } finally {
+    t.clear();
+  }
+  if (res.status === 401) throw new Error('Your sign-in is not valid for this website. Sign out and try again.');
+  if (res.status === 403) throw new Error('AI advice is only for the owner sign-in.');
+  if (!res.ok) {
+    let message = '';
+    try {
+      const body = (await res.json()) as { error?: string };
+      message = typeof body.error === 'string' ? body.error : '';
+    } catch {
+      message = '';
+    }
+    throw new Error(message || 'The AI could not analyse the data. Try again.');
+  }
+  try {
+    return (await res.json()) as AdviceData;
+  } catch {
+    throw new Error('The AI sent an invalid reply. Try again.');
+  }
 }
 
 export async function fetchAnalytics(
