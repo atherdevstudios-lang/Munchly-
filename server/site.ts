@@ -11,7 +11,7 @@ import { aiConfigured, generateSiteUI, type AiCatalog } from './ai.js';
 const ROW_ID = 'default';
 
 // Read the real catalog ids and base values so overrides only point at real items.
-async function loadCatalog(): Promise<AiCatalog> {
+export async function loadCatalog(): Promise<AiCatalog> {
   const restaurants = (await db.prepare('SELECT id, name, price_for_two FROM restaurants ORDER BY rowid').all()) as unknown as Array<{
     id: string;
     name: string;
@@ -31,7 +31,7 @@ async function loadCatalog(): Promise<AiCatalog> {
   };
 }
 
-async function readPublished(): Promise<{ ui: SiteUI; updatedAt: string | null }> {
+export async function readPublished(): Promise<{ ui: SiteUI; updatedAt: string | null }> {
   const row = (await db.prepare('SELECT config, updated_at FROM site_ui WHERE id = ?').get(ROW_ID)) as
     | { config: string; updated_at: string }
     | undefined;
@@ -60,7 +60,12 @@ export function registerSiteRoutes(app: Express) {
   app.get('/api/ui', async (_req, res) => {
     const { ui, updatedAt } = await readPublished();
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ui, updatedAt, aiEnabled: aiConfigured() });
+    res.json({
+      ui,
+      updatedAt,
+      aiEnabled: aiConfigured(),
+      githubEnabled: Boolean((process.env.GITHUB_TOKEN || '').trim()),
+    });
   });
 
   // Publish a new UI design. Signed-in editors only.

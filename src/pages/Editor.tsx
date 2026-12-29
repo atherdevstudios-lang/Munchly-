@@ -1,4 +1,5 @@
 import {
+  Bot,
   ExternalLink,
   Monitor,
   MousePointerClick,
@@ -6,12 +7,12 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Smartphone,
-  Sparkles,
   Type,
   Undo2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AuthModal from '../components/AuthModal';
+import FreebuffPanel from '../components/FreebuffPanel';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import {
@@ -33,26 +34,16 @@ const VERCEL_URL = 'https://vercel.com/nexus-00c7/munchly-delivery';
 // Keep this in sync with the media query in editor.css.
 const NARROW_QUERY = '(max-width: 980px), (max-height: 600px)';
 
-type Tab = 'ai' | 'colours' | 'style' | 'text' | 'buttons';
+type Tab = 'freebuff' | 'colours' | 'style' | 'text' | 'buttons';
 type PreviewPage = '/' | '/restaurants' | '/restaurant/dosa-junction';
 type NarrowView = 'edit' | 'preview';
 
-const TABS: Array<{ id: Tab; label: string; icon: typeof Sparkles }> = [
-  { id: 'ai', label: 'AI', icon: Sparkles },
+const TABS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
+  { id: 'freebuff', label: 'Freebuff', icon: Bot },
   { id: 'colours', label: 'Colours', icon: Palette },
   { id: 'style', label: 'Style', icon: SlidersHorizontal },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'buttons', label: 'Buttons', icon: MousePointerClick },
-];
-
-const QUICK_PROMPTS = [
-  'Make it a dark luxury theme with gold accents',
-  'Fresh green and mint food theme',
-  'Diwali sale theme with festive orange and purple',
-  'Make the hero headline about late-night cravings',
-  'Change the main button text to "Order now"',
-  'Make all pizzas 20% cheaper',
-  'Rename Dosa Junction to Madras Cafe and use /images/pizza.jpg as its picture',
 ];
 
 function cloneUI(ui: SiteUI): SiteUI {
@@ -149,8 +140,9 @@ export default function Editor() {
   const [draft, setDraft] = useState<SiteUI>(() => cloneUI(DEFAULT_SITE_UI));
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [aiEnabled, setAiEnabled] = useState<boolean | null>(null);
+  const [githubEnabled, setGithubEnabled] = useState<boolean | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('ai');
+  const [tab, setTab] = useState<Tab>('freebuff');
   const [page, setPage] = useState<PreviewPage>('/');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [reloadKey, setReloadKey] = useState(0);
@@ -158,10 +150,7 @@ export default function Editor() {
     () => typeof window !== 'undefined' && window.matchMedia(NARROW_QUERY).matches,
   );
   const [narrowView, setNarrowView] = useState<NarrowView>('preview');
-  const [aiPrompt, setAiPrompt] = useState(readPromptFromLink);
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiMessage, setAiMessage] = useState<string | null>(null);
+  const [initialPrompt] = useState(readPromptFromLink);
   const [publishing, setPublishing] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -177,7 +166,7 @@ export default function Editor() {
   useEffect(() => {
     let active = true;
     api
-      .get<{ ui: SiteUI; updatedAt: string | null; aiEnabled: boolean }>('/api/ui')
+      .get<{ ui: SiteUI; updatedAt: string | null; aiEnabled: boolean; githubEnabled?: boolean }>('/api/ui')
       .then((data) => {
         if (!active) return;
         const ui = sanitizeSiteUI(data.ui);
@@ -185,6 +174,7 @@ export default function Editor() {
         setDraft(ui);
         setUpdatedAt(data.updatedAt);
         setAiEnabled(Boolean(data.aiEnabled));
+        setGithubEnabled(Boolean(data.githubEnabled));
       })
       .catch((error: unknown) => {
         if (active) setLoadError(error instanceof Error ? error.message : 'Could not load the editor.');
@@ -258,34 +248,12 @@ export default function Editor() {
   const discard = () => {
     if (!published) return;
     setDraft(cloneUI(published));
-    setAiError(null);
-    setAiMessage(null);
     setNote(null);
   };
 
   const resetToDefault = () => {
     setDraft(sanitizeSiteUI(DEFAULT_SITE_UI));
-    setAiError(null);
-    setAiMessage(null);
     setNote({ text: 'Default design loaded into the preview. Publish to make it live.' });
-  };
-
-  const runAi = async () => {
-    const prompt = aiPrompt.trim();
-    if (!prompt || aiBusy) return;
-    if (!requireSignIn('Sign in to use the AI designer and publish changes.')) return;
-    setAiBusy(true);
-    setAiError(null);
-    setAiMessage(null);
-    try {
-      const res = await api.post<{ ui: SiteUI; message: string }>('/api/ai/design', { prompt, ui: draft });
-      setDraft(sanitizeSiteUI(res.ui));
-      setAiMessage(res.message || 'Design updated in the preview. Publish when you like it.');
-    } catch (error) {
-      setAiError(error instanceof Error ? error.message : 'The AI designer failed. Please try again.');
-    } finally {
-      setAiBusy(false);
-    }
   };
 
   const publish = async () => {
@@ -330,7 +298,7 @@ export default function Editor() {
   const statusText = dirty ? 'Unpublished changes' : published ? 'Live on Vercel' : 'Loading…';
 
   return (
-    <div className={`studio-shell ${narrow ? `is-narrow is-${narrowView}` : ''}`}>
+    <div className={`studio-shell ${tab === 'freebuff' ? 'is-freebuff' : ''} ${narrow ? `is-narrow is-${narrowView}` : ''}`}>
       <header className="studio-top">
         <div className="studio-top-left">
           <span className="studio-brand">
@@ -432,68 +400,22 @@ export default function Editor() {
             })}
           </div>
 
-          <div className="studio-pane">
+          <div className={`studio-pane ${tab === 'freebuff' ? 'is-freebuff' : ''}`}>
             {loadError ? <div className="studio-ai-error">{loadError}</div> : null}
 
-            {tab === 'ai' ? (
-              <>
-                <p className="studio-lead">
-                  Describe the change you want. The AI changes colours, fonts, text, button labels, and the
-                  restaurant names, menu items, prices and pictures that visitors see. These are display
-                  changes only. It cannot change the backend, catalog tables, orders, accounts or payments.
-                </p>
-                {!user ? (
-                  <div className="studio-signin-box">
-                    <span>Sign in to use the AI designer and publish changes to the live site.</span>
-                    <button
-                      type="button"
-                      className="studio-btn studio-btn--ghost"
-                      onClick={() => openAuth('Sign in to use the AI designer and publish changes.')}
-                    >
-                      Sign in
-                    </button>
-                  </div>
-                ) : null}
-                {aiEnabled === false ? (
-                  <div className="studio-ai-error">
-                    AI is not set up on this server yet. Add GEMINI_API_KEY in Vercel → Settings → Environment
-                    Variables, then redeploy.
-                  </div>
-                ) : null}
-                <label className="studio-field">
-                  <span className="studio-field-label">What should change?</span>
-                  <textarea
-                    className="studio-input studio-textarea"
-                    value={aiPrompt}
-                    maxLength={1200}
-                    placeholder="e.g. Make a dark green luxury theme with gold accents and a Diwali sale headline"
-                    onChange={(event) => setAiPrompt(event.target.value)}
-                  />
-                </label>
-                <div className="studio-prompts">
-                  {QUICK_PROMPTS.map((prompt) => (
-                    <button key={prompt} type="button" className="studio-prompt" onClick={() => setAiPrompt(prompt)}>
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="studio-btn studio-btn--primary"
-                  onClick={() => void runAi()}
-                  disabled={aiBusy || !aiPrompt.trim()}
-                >
-                  <Sparkles size={14} />
-                  {aiBusy ? 'Thinking…' : 'Apply with AI'}
-                </button>
-                {aiError ? <div className="studio-ai-error">{aiError}</div> : null}
-                {aiMessage ? <div className="studio-ai-reply">{aiMessage}</div> : null}
-                <p className="studio-lead">
-                  Every AI change shows in the preview on the right. Nothing goes live until you press Publish.
-                </p>
-              </>
-            ) : null}
-
+            {tab === 'freebuff' ? (
+              <FreebuffPanel
+                user={user}
+                authLoading={authLoading}
+                aiEnabled={aiEnabled}
+                githubEnabled={githubEnabled}
+                initialPrompt={initialPrompt}
+                ui={draft}
+                onUiChange={(next) => setDraft(sanitizeSiteUI(next))}
+                openAuth={openAuth}
+              />
+            ) : (
+              <div className="studio-pane-in" key={tab}>
             {tab === 'colours' ? (
               <div className="studio-group">
                 {COLOR_FIELDS.map((field) => (
@@ -626,6 +548,8 @@ export default function Editor() {
                 ))}
               </div>
             ) : null}
+              </div>
+            )}
           </div>
         </aside>
 

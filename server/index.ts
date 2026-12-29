@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { db, parseJson } from './db.js';
 import { getSessionUser, registerAuthRoutes } from './auth.js';
 import { readPublishedUi, registerSiteRoutes } from './site.js';
+import { registerStudioRoutes } from './studio.js';
 import { registerAnalyticsRoutes } from './analytics.js';
 import { applyDishPatch } from '../shared/site.js';
 import {
@@ -35,7 +36,7 @@ import { computeBill } from '../shared/pricing.js';
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
 
@@ -752,6 +753,7 @@ app.post('/api/rider/orders/:id/status', async (req, res) => {
 registerAuthRoutes(app);
 registerSiteRoutes(app);
 registerAnalyticsRoutes(app);
+registerStudioRoutes(app);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API route not found.' });
