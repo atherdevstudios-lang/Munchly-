@@ -357,3 +357,41 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 @keyframes popIn { from { transform: scale(0.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes highlightPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 83, 46, 0); } 50% { box-shadow: 0 0 0 5px rgba(255, 83, 46, 0.18); } }
 @keyframes btnShine { 0%, 62% { left: -130%; } 86%, 100% { left: 170%; } }
+
+/* Page switch motion */
+.page-transition { animation: pageIn 0.42s cubic-bezier(0.22, 0.9, 0.3, 1) both; }
+@keyframes pageIn { from { opacity: 0; transform: translateY(14px) scale(0.995); } to { opacity: 1; transform: none; } }
+
+/* Cart party burst and order boom */
+.fx-layer { position: fixed; inset: 0; pointer-events: none; z-index: 4000; overflow: hidden; }
+.fx-particle { position: fixed; width: 9px; height: 9px; border-radius: 2px; transform: translate(-50%, -50%); animation: fxBurst 0.78s cubic-bezier(0.2, 0.8, 0.3, 1) forwards; }
+.fx-particle--dot { border-radius: 50%; }
+@keyframes fxBurst {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.5) rotate(0deg); }
+  65% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 34px)) scale(0.9) rotate(var(--rot)); }
+}
+.fx-ring { position: fixed; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; border: 3px solid rgba(255, 83, 46, 0.7); animation: fxRing 0.6s ease-out forwards; }
+@keyframes fxRing { from { opacity: 0.9; transform: scale(0.4); } to { opacity: 0; transform: scale(5); } }
+
+.fx-boom { position: fixed; inset: 0; display: grid; place-items: center; }
+.fx-boom-flash { position: absolute; inset: 0; background: radial-gradient(circle at center, rgba(255, 214, 120, 0.8), rgba(255, 83, 46, 0.35) 38%, transparent 72%); animation: fxFlash 1s ease-out forwards; }
+@keyframes fxFlash { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; } }
+.fx-boom-ring { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; border: 6px solid #ff532e; box-shadow: 0 0 30px rgba(255, 83, 46, 0.7); animation: fxBoomRing 1.15s cubic-bezier(0.16, 0.85, 0.3, 1) forwards; }
+.fx-boom-ring--late { animation-delay: 0.14s; border-color: #ffb703; box-shadow: 0 0 30px rgba(255, 183, 3, 0.7); }
+@keyframes fxBoomRing { 0% { opacity: 1; transform: scale(0.3); } 100% { opacity: 0; transform: scale(16); } }
+.fx-boom-text { position: relative; padding: 16px 30px; border-radius: 999px; background: linear-gradient(135deg, #ff532e, #ff8a3d); color: #fff; font-family: 'Fraunces Variable', Georgia, serif; font-weight: 800; font-size: clamp(22px, 6vw, 38px); letter-spacing: -0.02em; box-shadow: 0 18px 40px rgba(255, 83, 46, 0.45); animation: fxBoomPop 1.9s cubic-bezier(0.2, 1.4, 0.4, 1) forwards; }
+@keyframes fxBoomPop {
+  0% { opacity: 0; transform: scale(0.2) rotate(-6deg); }
+  18% { opacity: 1; transform: scale(1.16) rotate(2deg); }
+  30% { transform: scale(1) rotate(0deg); }
+  78% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.85) translateY(-12px); }
+}
+.fx-confetti { position: fixed; width: 11px; height: 15px; border-radius: 2px; transform: translate(-50%, -50%); animation: fxConfetti 1.7s cubic-bezier(0.15, 0.75, 0.3, 1) forwards; }
+.fx-confetti--round { width: 10px; height: 10px; border-radius: 50%; }
+@keyframes fxConfetti {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.4) rotate(0deg); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 90px)) scale(1) rotate(var(--rot)); }
+}

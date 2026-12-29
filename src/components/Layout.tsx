@@ -35,7 +35,9 @@ export default function Layout() {
       <Navbar />
 
       <main className="main-area">
-        <Outlet />
+        <div className="page-transition" key={location.pathname}>
+          <Outlet />
+        </div>
       </main>
 
       {!isRider ? (

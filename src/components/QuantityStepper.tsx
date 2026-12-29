@@ -1,4 +1,5 @@
 import { Minus, Plus } from 'lucide-react';
+import { partyBurst } from '../lib/effects';
 
 export default function QuantityStepper({
   qty,
@@ -32,6 +33,7 @@ export default function QuantityStepper({
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
+          if (qty < 20) partyBurst();
           onChange(qty + 1);
         }}
         aria-label="Increase quantity"

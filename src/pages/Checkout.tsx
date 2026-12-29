@@ -22,6 +22,7 @@ import SocialButtons from '../components/SocialButtons';
 import { useApp } from '../context/AppContext';
 import { useUI } from '../context/UIContext';
 import { ApiError, api } from '../lib/api';
+import { orderBoom } from '../lib/effects';
 import { formatINR } from '../lib/format';
 import type { Address, Order } from '../types';
 import { computeBill, type BillLine } from '../../shared/pricing';
@@ -304,6 +305,7 @@ export default function Checkout() {
         coupon: bill.coupon?.code ?? null,
       });
       orderPlaced(data.order);
+      orderBoom();
       notify(method === 'cod' ? 'Order placed. Pay cash when it arrives.' : 'Payment successful. Your order is placed!');
       navigate(`/order-success/${data.order.id}`);
     } catch (error) {

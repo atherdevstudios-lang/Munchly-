@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { api } from '../lib/api';
+import { partyBurst } from '../lib/effects';
 import type {
   Address,
   AppConfig,
@@ -322,7 +323,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const newItem: CartItem = { ...item, qty };
       if (!cart || cart.items.length === 0) {
         setCart({ restaurantId: restaurant.id, restaurantName: restaurant.name, restaurantSlug: restaurant.slug, items: [newItem] });
-        if (!silent) notify(`${item.name} added to cart.`);
+        if (!silent) {
+          partyBurst();
+          notify(`${item.name} added to cart.`);
+        }
         return 'added';
       }
       if (cart.restaurantId !== restaurant.id) {
@@ -337,7 +341,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           : [...prev.items, newItem];
         return { ...prev, items };
       });
-      if (!silent) notify(`${item.name} added to cart.`);
+      if (!silent) {
+        partyBurst();
+        notify(`${item.name} added to cart.`);
+      }
       return 'added';
     },
     [cart, notify],
@@ -363,6 +370,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return 'conflict';
       }
       setCart({ restaurantId: restaurant.id, restaurantName: restaurant.name, restaurantSlug: restaurant.slug, items });
+      partyBurst();
       notify(`Your ${order.restaurantName} favourites are back in the cart.`);
       return 'added';
     },
@@ -378,6 +386,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           restaurantSlug: pendingCart.restaurant.slug,
           items: pendingCart.items,
         });
+        partyBurst();
         notify(`${pendingCart.restaurant.name} is now in your cart.`);
       }
       setPendingCart(null);
