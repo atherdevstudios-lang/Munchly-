@@ -6,11 +6,12 @@
       "maxDuration": 30
     }
   },
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api" },
-    { "source": "/", "destination": "/order/index.html" },
-    { "source": "/feedback", "destination": "/order/index.html" },
-    { "source": "/tracking", "destination": "/order/index.html" },
-    { "source": "/(.*)", "destination": "/index.html" }
+  "routes": [
+    { "src": "^/api/(.*)$", "dest": "/api" },
+    { "src": "^/$", "dest": "/order/index.html" },
+    { "src": "^/feedback/?$", "dest": "/order/index.html" },
+    { "src": "^/tracking/?$", "dest": "/order/index.html" },
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "/index.html" }
   ]
 }
