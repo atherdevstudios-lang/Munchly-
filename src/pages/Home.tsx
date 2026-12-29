@@ -1,4 +1,4 @@
-import { ArrowRight, Clock, Heart, MapPin, Search, Sparkles, Star, Tag, X } from 'lucide-react';
+import { ArrowRight, Clock, Heart, MapPin, Navigation, Search, ShoppingBag, Sparkles, Star, Tag, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import DishCard from '../components/DishCard';
@@ -40,7 +40,7 @@ interface SearchResponse {
 
 export default function Home() {
   const navigate = useNavigate();
-  const { user, notify } = useApp();
+  const { user, notify, openTracking } = useApp();
   const { t, ui } = useUI();
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResponse | null>(null);
@@ -282,6 +282,21 @@ export default function Home() {
                   {tag}
                 </button>
               ))}
+            </div>
+
+            <div className="hero-actions">
+              <Link to="/restaurants" className="hero-action hero-action--primary">
+                <ShoppingBag size={15} />
+                Order now
+              </Link>
+              <button type="button" className="hero-action" onClick={openTracking}>
+                <Navigation size={15} />
+                Track delivery
+              </button>
+              <Link to="/reviews" className="hero-action">
+                <Star size={15} />
+                Reviews
+              </Link>
             </div>
 
             <div className="hero-proof">

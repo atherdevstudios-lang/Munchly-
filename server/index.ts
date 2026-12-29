@@ -529,19 +529,21 @@ app.post('/api/orders', async (req, res) => {
   const payment = validatePayment(paymentMethod, body.paymentDetails);
   if (!payment.ok) return res.status(400).json({ error: payment.error });
 
-  // The customer's current location is required before payment is processed.
+  // Use the visitor's shared location when present. Otherwise use the address pin,
+  // which the server sets from the PIN code. No location prompt is needed.
   const rawLocation = (body.location ?? null) as { lat?: unknown; lng?: unknown } | null;
-  const destLat = Number(rawLocation?.lat);
-  const destLng = Number(rawLocation?.lng);
-  if (
-    !rawLocation ||
-    typeof rawLocation !== 'object' ||
-    !Number.isFinite(destLat) ||
-    !Number.isFinite(destLng) ||
-    Math.abs(destLat) > 90 ||
-    Math.abs(destLng) > 180
-  ) {
-    return res.status(400).json({ error: 'Share your location before payment.' });
+  let destLat = Number(rawLocation?.lat);
+  let destLng = Number(rawLocation?.lng);
+  const hasSharedLocation =
+    Boolean(rawLocation) &&
+    typeof rawLocation === 'object' &&
+    Number.isFinite(destLat) &&
+    Number.isFinite(destLng) &&
+    Math.abs(destLat) <= 90 &&
+    Math.abs(destLng) <= 180;
+  if (!hasSharedLocation) {
+    destLat = address.lat;
+    destLng = address.lng;
   }
 
   const rider = RIDERS[Math.floor(Math.random() * RIDERS.length)];

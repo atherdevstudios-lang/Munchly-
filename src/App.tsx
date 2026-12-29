@@ -6,13 +6,13 @@ import Checkout from './pages/Checkout';
 import Editor from './pages/Editor';
 import Favorites from './pages/Favorites';
 import Home from './pages/Home';
-import Landing from './pages/Landing';
 import NotFound from './pages/NotFound';
 import OrderSuccess from './pages/OrderSuccess';
 import Orders from './pages/Orders';
 import Profile from './pages/Profile';
 import RestaurantDetail from './pages/RestaurantDetail';
 import Restaurants from './pages/Restaurants';
+import Reviews from './pages/Reviews';
 import RiderConsole from './pages/RiderConsole';
 
 // First-party visitor tracking. Each page view is sent to the Munchly API so the
@@ -64,12 +64,12 @@ export default function App() {
   return (
     <Routes>
       <Route path="/editor" element={<Editor />} />
-      <Route path="/" element={<Landing />} />
-      <Route path="/landing" element={<Landing />} />
       <Route element={<Layout />}>
+        <Route path="/" element={<Home />} />
         <Route path="/home" element={<Home />} />
         <Route path="/restaurants" element={<Restaurants />} />
         <Route path="/restaurant/:slug" element={<RestaurantDetail />} />
+        <Route path="/reviews" element={<Reviews />} />
         <Route path="/favorites" element={<Favorites />} />
         <Route path="/cart" element={<Cart />} />
         <Route path="/checkout" element={<Checkout />} />

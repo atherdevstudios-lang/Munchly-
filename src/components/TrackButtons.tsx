@@ -1,39 +1,44 @@
-import { Check, ChevronRight, Navigation } from 'lucide-react';
+import { Check, Navigation } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useUI } from '../context/UIContext';
 import Logo from './Logo';
 
-export function DesktopTrackButton() {
+// Top-right delivery button. It stays in the navbar and shows the live order status.
+export function TrackButton() {
   const { liveOrder, trackedOrderId, openTracking } = useApp();
   const isLive = Boolean(liveOrder && liveOrder.status !== 'delivered');
   const isDelivered = Boolean(liveOrder && liveOrder.status === 'delivered');
   const loading = Boolean(trackedOrderId && !liveOrder);
 
-  let label = 'Track live delivery';
-  if (isDelivered) label = 'Order delivered · View route';
-  else if (isLive && liveOrder) {
-    label = liveOrder.etaMinutes > 0 ? `Live · Rider arriving in ${liveOrder.etaMinutes} min` : 'Live · Rider arriving now';
-  } else if (loading) label = 'Connecting to your rider…';
+  let label = 'Track delivery';
+  let short = 'Track';
+  if (isDelivered) {
+    label = 'Order delivered · View route';
+    short = 'Delivered';
+  } else if (isLive && liveOrder) {
+    const eta = liveOrder.etaMinutes;
+    label = eta > 0 ? `Live · Rider arriving in ${eta} min` : 'Live · Rider arriving now';
+    short = eta > 0 ? `${eta} min` : 'Live';
+  } else if (loading) {
+    label = 'Connecting to your rider…';
+    short = 'Live';
+  }
 
   return (
     <button
       type="button"
-      className={`desktop-track ${isLive ? 'is-live' : ''} ${isDelivered ? 'is-done' : ''}`}
+      className={`track-btn ${isLive ? 'is-live' : ''} ${isDelivered ? 'is-done' : ''}`}
       onClick={openTracking}
       aria-label={label}
+      title={label}
     >
-      <span className={`dt-icon ${isLive ? 'is-live' : ''}`}>
-        {isDelivered ? <Check size={16} strokeWidth={2.8} /> : <Navigation size={16} strokeWidth={2.4} />}
+      <span className={`track-btn-icon ${isLive ? 'is-live' : ''}`}>
+        {isDelivered ? <Check size={15} strokeWidth={2.8} /> : <Navigation size={15} strokeWidth={2.4} />}
       </span>
-      <span className="dt-label">{label}</span>
-      {isLive ? (
-        <span className="dt-live-tag">
-          <span className="pulse-dot" />
-          LIVE
-        </span>
-      ) : null}
-      <ChevronRight size={16} strokeWidth={2.4} />
+      <span className="track-btn-text">{label}</span>
+      <span className="track-btn-short">{short}</span>
+      {isLive ? <span className="track-btn-ping" aria-hidden="true" /> : null}
     </button>
   );
 }
@@ -52,6 +57,7 @@ export function Footer() {
           <h4>Explore</h4>
           <Link to="/">Home</Link>
           <Link to="/restaurants">Restaurants</Link>
+          <Link to="/reviews">Reviews</Link>
           <Link to="/favorites">Favourites</Link>
           <Link to="/orders">Your orders</Link>
         </div>

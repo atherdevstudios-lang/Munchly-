@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useUI } from '../context/UIContext';
 import { formatINR, initials } from '../lib/format';
 import Logo from './Logo';
+import { TrackButton } from './TrackButtons';
 
 export default function Navbar() {
   const { user, cartCount, cartSubtotal, openAuth, authLoading } = useApp();
@@ -31,6 +32,9 @@ export default function Navbar() {
           <NavLink to="/restaurants" className={({ isActive }) => (isActive ? 'is-active' : '')}>
             {t('nav.restaurants')}
           </NavLink>
+          <NavLink to="/reviews" className={({ isActive }) => (isActive ? 'is-active' : '')}>
+            Reviews
+          </NavLink>
           <NavLink to="/favorites" className={({ isActive }) => (isActive ? 'is-active' : '')}>
             {t('nav.favourites')}
           </NavLink>
@@ -40,6 +44,7 @@ export default function Navbar() {
         </nav>
 
         <div className="nav-actions">
+          <TrackButton />
           <Link to="/cart" className="nav-cart" aria-label={`Cart, ${cartCount} items`}>
             <ShoppingBag size={18} strokeWidth={2.3} />
             <span className="nav-cart-text">

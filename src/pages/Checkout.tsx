@@ -6,7 +6,6 @@ import {
   Clock,
   CreditCard,
   Home,
-  LocateFixed,
   LockKeyhole,
   MapPin,
   Plus,
@@ -17,7 +16,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import SocialButtons from '../components/SocialButtons';
 import { useApp } from '../context/AppContext';
@@ -147,8 +146,6 @@ export default function Checkout() {
     city: 'Bengaluru',
     pincode: '',
   });
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [locating, setLocating] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -162,11 +159,6 @@ export default function Checkout() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
-  const [payLocation, setPayLocation] = useState<{ lat: number; lng: number } | null>(null);
-  const [locationPromptOpen, setLocationPromptOpen] = useState(false);
-  const [locationAsking, setLocationAsking] = useState(false);
-  const [locationError, setLocationError] = useState<string | null>(null);
-  const resumePayRef = useRef(false);
 
   useEffect(() => {
     if (addresses.length === 0) {
@@ -229,26 +221,6 @@ export default function Checkout() {
     setFormError(null);
   };
 
-  const useMyLocation = () => {
-    if (!('geolocation' in navigator)) {
-      setFormError('Your browser does not support location access. We will use your PIN code instead.');
-      return;
-    }
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setCoords({ lat: position.coords.latitude, lng: position.coords.longitude });
-        setLocating(false);
-        notify('Current location pinned for this address.');
-      },
-      () => {
-        setLocating(false);
-        setFormError('Could not read your location. Allow location access or continue with your PIN code.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
-  };
-
   const handleSaveAddress = async () => {
     setFormError(null);
     const phoneDigits = form.phone.replace(/\D/g, '');
@@ -267,13 +239,10 @@ export default function Checkout() {
         area: form.area.trim(),
         city: form.city.trim() || 'Bengaluru',
         pincode: form.pincode.trim(),
-        lat: coords?.lat,
-        lng: coords?.lng,
         isDefault: addresses.length === 0,
       });
       setSelectedAddressId(saved.id);
       setShowForm(false);
-      setCoords(null);
       setForm((prev) => ({ ...prev, line1: '', area: '', pincode: '' }));
       notify('Address saved.');
     } catch (error) {
@@ -315,7 +284,7 @@ export default function Checkout() {
     return null;
   };
 
-  const submitOrder = async (location: { lat: number; lng: number }) => {
+  const submitOrder = async () => {
     setPlacing(true);
     try {
       const paymentDetails =
@@ -332,7 +301,6 @@ export default function Checkout() {
         addressId: selectedAddressId,
         paymentMethod: method,
         paymentDetails,
-        location,
         coupon: bill.coupon?.code ?? null,
       });
       orderPlaced(data.order);
@@ -345,53 +313,6 @@ export default function Checkout() {
     } finally {
       setPlacing(false);
     }
-  };
-
-  const startLocationRequest = () => {
-    if (!('geolocation' in navigator)) {
-      setLocationError('This browser cannot share location. Open the app in Chrome, Safari or Edge and try again.');
-      return;
-    }
-    setLocationAsking(true);
-    setLocationError(null);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const location = {
-          lat: Number(position.coords.latitude.toFixed(6)),
-          lng: Number(position.coords.longitude.toFixed(6)),
-        };
-        setPayLocation(location);
-        setLocationAsking(false);
-        setLocationPromptOpen(false);
-        notify('Location shared. Continue with your payment.');
-        if (resumePayRef.current) {
-          resumePayRef.current = false;
-          void submitOrder(location);
-        }
-      },
-      (error) => {
-        setLocationAsking(false);
-        setLocationError(
-          error.code === error.PERMISSION_DENIED
-            ? 'Location access is blocked. Allow location for this site in your browser settings, then try again.'
-            : 'Could not read your location. Turn on location on your device and try again.',
-        );
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-    );
-  };
-
-  const updateLocationBeforePay = () => {
-    resumePayRef.current = false;
-    setLocationError(null);
-    setLocationPromptOpen(true);
-    startLocationRequest();
-  };
-
-  const closeLocationPrompt = () => {
-    resumePayRef.current = false;
-    setLocationPromptOpen(false);
-    setLocationError(null);
   };
 
   const handlePlaceOrder = async () => {
@@ -408,13 +329,7 @@ export default function Checkout() {
       notify(localError, 'error');
       return;
     }
-    if (!payLocation) {
-      resumePayRef.current = true;
-      setLocationError(null);
-      setLocationPromptOpen(true);
-      return;
-    }
-    await submitOrder(payLocation);
+    await submitOrder();
   };
 
   const payButtonLabel =
@@ -461,47 +376,6 @@ export default function Checkout() {
       ) : null}
     </div>
   );
-
-  const locationPrompt = locationPromptOpen ? (
-    <div className="location-modal-backdrop" role="presentation" onClick={closeLocationPrompt}>
-      <div
-        className="location-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="location-modal-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <span className="location-modal-icon">
-          <LocateFixed size={24} />
-        </span>
-        <h2 id="location-modal-title">Share your location before payment</h2>
-        <p>
-          Munchly needs your current location to send the rider to your door. Your browser will ask for permission
-          now. Choose <strong>Allow</strong> to continue.
-        </p>
-        {locationError ? (
-          <p className="form-error" role="alert">
-            {locationError}
-          </p>
-        ) : null}
-        <div className="location-modal-actions">
-          <button
-            type="button"
-            className="btn btn--primary btn--block"
-            onClick={startLocationRequest}
-            disabled={locationAsking}
-          >
-            {locationAsking ? <span className="spinner spinner--light" /> : <MapPin size={16} />}
-            {locationAsking ? 'Waiting for location…' : locationError ? 'Try again' : 'Allow location & pay'}
-          </button>
-          <button type="button" className="btn btn--ghost btn--block" onClick={closeLocationPrompt}>
-            Not now
-          </button>
-        </div>
-        <p className="location-modal-note">Payment starts only after your location is shared.</p>
-      </div>
-    </div>
-  ) : null;
 
   if (!user) {
     return (
@@ -733,20 +607,7 @@ export default function Checkout() {
                   </label>
                 </div>
 
-                <div className="form-location-row">
-                  <button type="button" className="locate-btn" onClick={useMyLocation} disabled={locating}>
-                    <LocateFixed size={15} />
-                    {locating ? 'Finding your location…' : coords ? 'Location pinned · update' : 'Use my current location'}
-                  </button>
-                  {coords ? (
-                    <span className="coords-ok">
-                      <Check size={13} />
-                      {coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}
-                    </span>
-                  ) : (
-                    <span className="locate-hint">Optional. We use your PIN code if location is off.</span>
-                  )}
-                </div>
+                <p className="locate-hint">We set the drop point from your PIN code, so you can order right away.</p>
 
                 {formError ? <p className="form-error">{formError}</p> : null}
 
@@ -1003,22 +864,6 @@ export default function Checkout() {
                 <span>Add a delivery address above</span>
               )}
             </div>
-            <div className={`summary-location-line ${payLocation ? 'is-pinned' : ''}`}>
-              {payLocation ? <LocateFixed size={14} /> : <MapPin size={14} />}
-              {payLocation ? (
-                <span>
-                  Location pinned ·{' '}
-                  <strong>
-                    {payLocation.lat.toFixed(4)}, {payLocation.lng.toFixed(4)}
-                  </strong>
-                  <button type="button" className="summary-location-update" onClick={updateLocationBeforePay}>
-                    Update
-                  </button>
-                </span>
-              ) : (
-                <span>Location is needed before payment</span>
-              )}
-            </div>
             <button
               type="button"
               className="btn btn--primary btn--block btn--lg place-order-btn"
@@ -1042,7 +887,6 @@ export default function Checkout() {
           </div>
         </aside>
       </div>
-      {locationPrompt}
     </div>
   );
 }

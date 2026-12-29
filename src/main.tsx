@@ -6,6 +6,7 @@ import './styles/home.css';
 import './styles/restaurants.css';
 import './styles/checkout.css';
 import './styles/account.css';
+import './styles/reviews.css';
 import './styles/rider.css';
 import './styles/responsive.css';
 import './styles/editor.css';

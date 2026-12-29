@@ -8,14 +8,12 @@ import Navbar from './Navbar';
 import Toast from './Toast';
 import TrackSheet from './TrackSheet';
 import { useUI } from '../context/UIContext';
-import { DesktopTrackButton, Footer } from './TrackButtons';
+import { Footer } from './TrackButtons';
 
 export default function Layout() {
   const location = useLocation();
   const { t } = useUI();
   const isRider = location.pathname.startsWith('/rider');
-  const showDesktopTrack =
-    !isRider && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/order-success');
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -44,7 +42,6 @@ export default function Layout() {
         <>
           <Footer />
           <BottomNav />
-          {showDesktopTrack ? <DesktopTrackButton /> : null}
         </>
       ) : null}
 

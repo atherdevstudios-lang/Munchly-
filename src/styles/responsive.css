@@ -1,4 +1,8 @@
 /* ---------- Responsive ---------- */
+@media (max-width: 1260px) {
+  .nav-location { display: none; }
+}
+
 @media (max-width: 1140px) {
   .nav-location { display: none; }
   .menu-grid { grid-template-columns: 1fr; }
@@ -54,6 +58,10 @@
   .nav-cart-text { display: none; }
   .nav-cart-badge { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; font-size: 9.5px; border: 2px solid var(--bg); box-sizing: content-box; }
   .nav-signin { padding: 9px 15px; }
+  .track-btn { padding: 5px 9px 5px 5px; font-size: 11px; gap: 5px; }
+  .track-btn-icon { width: 27px; height: 27px; }
+  .track-btn-short { display: inline; }
+  .track-btn-text { display: none; }
   .avatar-btn { width: 36px; height: 36px; }
 
   .bottom-nav { display: flex; align-items: flex-end; justify-content: space-around; position: fixed; left: 0; right: 0; bottom: 0; z-index: 120; height: calc(64px + env(safe-area-inset-bottom)); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: rgba(255, 253, 251, 0.96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-top: 1px solid var(--line); box-shadow: 0 -8px 26px rgba(50, 25, 10, 0.08); }
@@ -258,6 +266,12 @@
   .offer-code { padding: 5px 7px; font-size: 9.5px; }
   .offer-card { gap: 9px; padding: 14px; }
   .offer-card-icon { width: 37px; height: 37px; border-radius: 12px; }
+}
+
+@media (max-width: 380px) {
+  .track-btn { padding: 5px; gap: 0; }
+  .track-btn-short { display: none; }
+  .nav-signin { padding: 8px 12px; font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
