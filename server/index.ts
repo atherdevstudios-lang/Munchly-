@@ -757,10 +757,6 @@ app.use('/api', (_req, res) => {
 
 if (existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR, { index: false, maxAge: '1h' }));
-  // The Munchly ordering app (copied from the Kesar demo) is the home page.
-  app.get(['/', '/feedback', '/tracking'], (_req, res) => {
-    res.sendFile(path.join(DIST_DIR, 'order', 'index.html'));
-  });
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
     return res.sendFile(path.join(DIST_DIR, 'index.html'));
