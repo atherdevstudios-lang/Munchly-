@@ -101,8 +101,17 @@ export function TrendChart({
           </text>
         </g>
       ))}
-      <path d={area} fill={`url(#${gradientId})`} />
-      <path d={line} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+      <path className="trend-area" d={area} fill={`url(#${gradientId})`} />
+      <path
+        className="trend-line"
+        d={line}
+        fill="none"
+        stroke={color}
+        strokeWidth="2.5"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        pathLength={1}
+      />
       {points.map((point, index) => (
         <circle
           key={`${point.date}-${index}`}

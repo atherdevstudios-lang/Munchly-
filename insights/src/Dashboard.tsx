@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { fetchAdvice, fetchAnalytics, sendAdviceChat } from './api';
 import { changeVsPrevious, TrendChart, type Change, type TrendPoint } from './charts';
 import { formatWhen, inr, num, prettyPath } from './format';
@@ -39,16 +39,7 @@ function StatCard({ label, value, delta, hint }: { label: string; value: string;
   );
 }
 
-function GraphCard({
-  chartId,
-  title,
-  subtitle,
-  total,
-  delta,
-  points,
-  color,
-  money = false,
-}: {
+interface GraphSpec {
   chartId: string;
   title: string;
   subtitle: string;
@@ -57,18 +48,105 @@ function GraphCard({
   points: TrendPoint[];
   color: string;
   money?: boolean;
-}) {
+}
+
+// Lets any graph card open the large graph view.
+const OpenGraphContext = createContext<((graph: GraphSpec) => void) | null>(null);
+
+function GraphCard({ chartId, title, subtitle, total, delta, points, color, money = false }: GraphSpec) {
+  const openGraph = useContext(OpenGraphContext);
+  const spec: GraphSpec = { chartId, title, subtitle, total, delta, points, color, money };
+
+  function open() {
+    openGraph?.(spec);
+  }
+
   return (
-    <div className="card graph-card">
+    <article
+      className={`card graph-card ${openGraph ? 'openable' : ''}`}
+      role={openGraph ? 'button' : undefined}
+      tabIndex={openGraph ? 0 : undefined}
+      aria-label={openGraph ? `Open the ${title} graph` : undefined}
+      onClick={openGraph ? open : undefined}
+      onKeyDown={
+        openGraph
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                open();
+              }
+            }
+          : undefined
+      }
+    >
       <div className="graph-head">
         <div>
           <h3>{title}</h3>
           <p>{subtitle}</p>
         </div>
-        <DeltaBadge change={delta} />
+        <div className="graph-head-side">
+          <DeltaBadge change={delta} />
+          {openGraph && (
+            <span className="graph-expand" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
+              </svg>
+              Open
+            </span>
+          )}
+        </div>
       </div>
       <div className="graph-total">{total}</div>
       <TrendChart chartId={chartId} points={points} color={color} money={money} />
+    </article>
+  );
+}
+
+function GraphModal({ graph, onClose }: { graph: GraphSpec; onClose: () => void }) {
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') onClose();
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="graph-modal-backdrop"
+      role="presentation"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="graph-modal" role="dialog" aria-modal="true" aria-label={`${graph.title} graph`}>
+        <div className="graph-modal-head">
+          <div>
+            <h3>{graph.title}</h3>
+            <p>{graph.subtitle}</p>
+          </div>
+          <button className="graph-modal-close" type="button" onClick={onClose} aria-label="Close graph" autoFocus>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
+        <div className="graph-modal-total">
+          <span>{graph.total}</span>
+          <DeltaBadge change={graph.delta} />
+        </div>
+        <TrendChart
+          chartId={`${graph.chartId}-big`}
+          points={graph.points}
+          color={graph.color}
+          money={graph.money}
+        />
+      </div>
     </div>
   );
 }
@@ -767,6 +845,7 @@ export default function Dashboard({ baseUrl, role, password, onSignOut, onChange
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [openGraph, setOpenGraph] = useState<GraphSpec | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -858,11 +937,17 @@ export default function Dashboard({ baseUrl, role, password, onSignOut, onChange
       {!error && data && (
         <>
           {loading && <div className="refresh-note">Updating…</div>}
-          {role === 'owner' && data.role === 'owner' &&
-            renderOwnerPage(activePage, data, prevLabel, { baseUrl, password, days })}
-          {role === 'staff' && data.role === 'staff' && <OrdersPage data={data} prevLabel={prevLabel} staff />}
+          <OpenGraphContext.Provider value={setOpenGraph}>
+            <div className="page-stage" key={`${role}-${activePage}`}>
+              {role === 'owner' && data.role === 'owner' &&
+                renderOwnerPage(activePage, data, prevLabel, { baseUrl, password, days })}
+              {role === 'staff' && data.role === 'staff' && <OrdersPage data={data} prevLabel={prevLabel} staff />}
+            </div>
+          </OpenGraphContext.Provider>
         </>
       )}
+
+      {openGraph && <GraphModal graph={openGraph} onClose={() => setOpenGraph(null)} />}
     </div>
   );
 }

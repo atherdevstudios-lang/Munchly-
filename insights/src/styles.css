@@ -1129,6 +1129,308 @@ td.mono {
   box-shadow: 0 0 0 4px rgba(255, 83, 46, 0.13);
 }
 
+/* ------------------------------- Page change animation ------------------------------- */
+
+/* The new page slides in from the right. */
+.page-stage {
+  animation: pageInRight 0.5s cubic-bezier(0.22, 0.9, 0.28, 1) both;
+}
+
+/* Parts of the page snap in from all sides, like suit armour. */
+.page-stage .page-stack > * {
+  animation: assembleIn 0.62s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+  animation-delay: calc(var(--pi, 0) * 65ms + 40ms);
+  will-change: transform, opacity;
+}
+
+.page-stage .page-stack > *:nth-child(6n + 1) {
+  --ax: -90px;
+  --ay: 16px;
+  --ar: -4deg;
+}
+
+.page-stage .page-stack > *:nth-child(6n + 2) {
+  --ax: 28px;
+  --ay: -84px;
+  --ar: 3deg;
+}
+
+.page-stage .page-stack > *:nth-child(6n + 3) {
+  --ax: 90px;
+  --ay: -12px;
+  --ar: 4deg;
+}
+
+.page-stage .page-stack > *:nth-child(6n + 4) {
+  --ax: -24px;
+  --ay: 84px;
+  --ar: -3deg;
+}
+
+.page-stage .page-stack > *:nth-child(6n + 5) {
+  --ax: -74px;
+  --ay: -70px;
+  --ar: -5deg;
+}
+
+.page-stage .page-stack > *:nth-child(6n + 6) {
+  --ax: 74px;
+  --ay: 70px;
+  --ar: 5deg;
+}
+
+.page-stage .page-stack > *:nth-child(1) {
+  --pi: 0;
+}
+
+.page-stage .page-stack > *:nth-child(2) {
+  --pi: 1;
+}
+
+.page-stage .page-stack > *:nth-child(3) {
+  --pi: 2;
+}
+
+.page-stage .page-stack > *:nth-child(4) {
+  --pi: 3;
+}
+
+.page-stage .page-stack > *:nth-child(5) {
+  --pi: 4;
+}
+
+.page-stage .page-stack > *:nth-child(6) {
+  --pi: 5;
+}
+
+.page-stage .page-stack > *:nth-child(7) {
+  --pi: 6;
+}
+
+.page-stage .page-stack > *:nth-child(8) {
+  --pi: 7;
+}
+
+@keyframes pageInRight {
+  from {
+    opacity: 0;
+    transform: translate3d(130px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes assembleIn {
+  0% {
+    opacity: 0;
+    filter: blur(7px);
+    transform: translate3d(var(--ax, 0px), var(--ay, 48px), 0) scale(0.88) rotate(var(--ar, 0deg));
+  }
+  65% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(calc(var(--ax, 0px) * -0.05), calc(var(--ay, 48px) * -0.05), 0) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+/* ------------------------------- Open graph ------------------------------- */
+
+.graph-card.openable {
+  cursor: pointer;
+  transition: transform 0.18s, box-shadow 0.18s, border-color 0.18s;
+}
+
+.graph-card.openable:hover {
+  transform: translateY(-2px);
+  border-color: #f3c6b4;
+  box-shadow: 0 16px 34px rgba(255, 83, 46, 0.12);
+}
+
+.graph-card.openable:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.graph-head-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.graph-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.graph-expand svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.graph-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(32, 26, 21, 0.5);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  animation: backdropIn 0.22s ease both;
+}
+
+.graph-modal {
+  width: min(920px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: 0 30px 80px rgba(32, 26, 21, 0.32);
+  padding: 22px;
+  animation: graphModalIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.graph-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.graph-modal-head h3 {
+  font-size: 19px;
+  letter-spacing: -0.3px;
+}
+
+.graph-modal-head p {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.graph-modal-total {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 6px;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.9px;
+}
+
+.graph-modal-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #fffdfb;
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  flex: none;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+
+.graph-modal-close:hover {
+  background: var(--brand-soft);
+  border-color: #f3c6b4;
+  transform: rotate(90deg);
+}
+
+.graph-modal-close svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+@keyframes backdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes graphModalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ------------------------------- Graph draw animation ------------------------------- */
+
+.trend-area {
+  animation: areaFade 0.6s ease 0.18s both;
+}
+
+.trend-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: lineDraw 0.9s ease 0.1s forwards;
+}
+
+@keyframes areaFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lineDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-stage,
+  .page-stage .page-stack > *,
+  .graph-modal-backdrop,
+  .graph-modal,
+  .trend-area,
+  .trend-line {
+    animation: none !important;
+  }
+
+  .graph-card.openable,
+  .graph-modal-close {
+    transition: none;
+  }
+}
+
 @media (max-width: 640px) {
   .shell {
     padding: 16px 12px 44px;
@@ -1155,5 +1457,18 @@ td.mono {
 
   .chat-form {
     flex-direction: column;
+  }
+
+  .graph-modal-backdrop {
+    padding: 12px;
+  }
+
+  .graph-modal {
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .graph-modal-total {
+    font-size: 25px;
   }
 }
