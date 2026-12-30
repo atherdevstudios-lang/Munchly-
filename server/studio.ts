@@ -539,10 +539,11 @@ Project:
 - The site look and visible copy live in a SiteUI config in the database. The user can publish it to the live site on Vercel.
 
 Tools:
+- Always use your tools when the user asks about the code or wants a change. Do not ask the user for internal ids, file paths or slot keys. You can find them yourself with the tools.
 - Use list_files, read_file, search_files and run_command to inspect the project before you answer questions about the code.
-- Use change_design when the user wants a look or copy change, or to edit restaurant and dish names, prices, descriptions and pictures. It updates the preview at once.
+- Use change_design when the user wants a look or copy change, or to edit restaurant and dish names, prices, descriptions and pictures. Pass the user's request in plain words as the request field. It updates the preview at once.
 - Use edit_file only for real source code changes. edit_file stages the full new file content. The user then commits and deploys it from the Code tab. Tell the user what you staged.
-- Never claim you ran a build or deployed code. Builds run on Vercel after the user commits.
+- Never claim you ran a build or deployed code. Builds run on Vercel after the user commits. Do not say you changed files unless you staged them with edit_file.
 
 Style:
 - Use simple English. Short sentences. No jargon.
@@ -703,24 +704,82 @@ async function callGeminiAgent(
   return { parts, raw: data };
 }
 
-async function fallbackOpenRouterChat(key: string, system: string, messages: AgentMessage[]): Promise<string> {
-  const model = (process.env.AI_MODEL || 'google/gemini-2.5-flash-lite').trim();
+interface OpenAiToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+interface OpenAiMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content?: string | null;
+  tool_calls?: OpenAiToolCall[];
+  tool_call_id?: string;
+}
+
+async function callOpenRouterAgent(
+  key: string,
+  model: string,
+  chat: OpenAiMessage[],
+): Promise<{ content: string; toolCalls: OpenAiToolCall[] }> {
   const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Munchly Studio Freebuff' },
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      'X-Title': 'Munchly Studio Freebuff',
+    },
     body: JSON.stringify({
       model,
-      messages: [{ role: 'system', content: system }, ...messages.map((m) => ({ role: m.role, content: m.content }))],
+      messages: chat,
+      tools: TOOL_DECLARATIONS.map((tool) => ({ type: 'function', function: tool })),
+      tool_choice: 'auto',
       temperature: 0.5,
-      max_tokens: 1200,
+      max_tokens: 2048,
     }),
     signal: AbortSignal.timeout(22_000),
   });
-  if (!res.ok) throw new Error(`The Freebuff agent could not answer (${res.status}).`);
-  const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-  const content = data.choices?.[0]?.message?.content?.trim() || '';
-  if (!content) throw new Error('The Freebuff agent returned an empty reply.');
-  return content;
+  const text = await res.text();
+  if (!res.ok) {
+    let upstream = `AI request failed (${res.status}).`;
+    try {
+      const parsed = JSON.parse(text) as { error?: { message?: string } };
+      if (parsed.error?.message) upstream = parsed.error.message;
+    } catch {
+      // Keep the generic message.
+    }
+    const error = new Error(upstream.slice(0, 220));
+    (error as Error & { status?: number }).status = res.status;
+    throw error;
+  }
+  const data = JSON.parse(text) as {
+    choices?: Array<{ message?: { content?: string | null; tool_calls?: OpenAiToolCall[] } }>;
+  };
+  const message = data.choices?.[0]?.message;
+  return {
+    content: typeof message?.content === 'string' ? message.content.trim() : '',
+    toolCalls: Array.isArray(message?.tool_calls) ? message.tool_calls : [],
+  };
+}
+
+function buildAgentResult(replyText: string, uiChanged: boolean, ctx: {
+  workingUi: SiteUI;
+  edits: Map<string, string>;
+  actions: AgentAction[];
+}): AgentResult {
+  let reply = replyText;
+  if (!reply) {
+    const staged = ctx.edits.size;
+    if (staged > 0) reply = `I staged ${staged} code change${staged === 1 ? '' : 's'}. Open the Code tab to commit and deploy.`;
+    else if (uiChanged) reply = 'I updated the design in the preview. Publish it when you like it.';
+    else reply = 'Done.';
+  }
+  return {
+    reply: reply.slice(0, 6000),
+    ui: uiChanged ? ctx.workingUi : null,
+    edits: Array.from(ctx.edits.entries()).map(([filePath, content]) => ({ path: filePath, content })),
+    actions: ctx.actions,
+  };
 }
 
 async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<AgentResult> {
@@ -730,12 +789,6 @@ async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<Agen
   const catalog = await loadCatalog();
   const workingUi = sanitizeSiteUI(uiInput, published, catalog);
   const system = buildAgentSystemPrompt(workingUi, catalog);
-
-  if (!key.startsWith('AIza')) {
-    const reply = await fallbackOpenRouterChat(key, system, messages);
-    return { reply, ui: null, edits: [], actions: [] };
-  }
-
   const ctx = {
     cwd: '',
     workingUi,
@@ -743,12 +796,75 @@ async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<Agen
     edits: new Map<string, string>(),
     actions: [] as AgentAction[],
   };
+  let replyText = '';
+  let uiChanged = false;
+
+  if (!key.startsWith('AIza')) {
+    // OpenRouter (OpenAI-compatible) agent loop with the same tools.
+    const preferred = (process.env.AI_MODEL || '').trim();
+    const models = Array.from(
+      new Set([preferred, 'google/gemini-2.5-flash-lite', 'google/gemini-3.5-flash'].filter(Boolean)),
+    );
+    let model = models[0];
+    const chat: OpenAiMessage[] = [
+      { role: 'system', content: system },
+      ...messages.map((message) => ({ role: message.role, content: message.content })),
+    ];
+    for (let round = 0; round < 5; round += 1) {
+      let step: { content: string; toolCalls: OpenAiToolCall[] } | null = null;
+      let lastError = '';
+      for (const candidate of [model, ...models]) {
+        try {
+          step = await callOpenRouterAgent(key, candidate, chat);
+          model = candidate;
+          break;
+        } catch (error) {
+          const status = (error as Error & { status?: number }).status;
+          lastError = error instanceof Error ? error.message : 'The Freebuff agent failed.';
+          if (status === 401 || status === 402 || status === 403) {
+            throw new Error('The AI key was rejected. Check GEMINI_API_KEY on the server.');
+          }
+          if (status === 404) continue; // Try the next model.
+          throw new Error(`The Freebuff agent could not answer: ${lastError}`.slice(0, 240));
+        }
+      }
+      if (!step) throw new Error(`The Freebuff agent could not answer: ${lastError || 'request failed'}`.slice(0, 240));
+      if (step.content) replyText = step.content;
+      if (step.toolCalls.length === 0) break;
+
+      chat.push({ role: 'assistant', content: step.content || null, tool_calls: step.toolCalls });
+      for (const call of step.toolCalls) {
+        const name = call.function?.name || '';
+        let args: Record<string, unknown> = {};
+        try {
+          const parsedArgs = JSON.parse(call.function?.arguments || '{}') as unknown;
+          if (parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)) {
+            args = parsedArgs as Record<string, unknown>;
+          }
+        } catch {
+          args = {};
+        }
+        let result: Record<string, unknown>;
+        try {
+          const previousUi = ctx.workingUi;
+          result = await runAgentTool(name, args, ctx);
+          if (ctx.workingUi !== previousUi) uiChanged = true;
+        } catch (error) {
+          result = { error: error instanceof Error ? error.message : 'Tool failed.' };
+        }
+        chat.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 20_000) });
+      }
+      if (round === 4 && !replyText) {
+        replyText = 'I reached the step limit. Tell me to continue, or ask for a smaller change.';
+      }
+    }
+    return buildAgentResult(replyText, uiChanged, ctx);
+  }
+
   const contents: Array<{ role: string; parts: GeminiPart[] }> = messages.map((message) => ({
     role: message.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: message.content }],
   }));
-  let replyText = '';
-  let uiChanged = false;
 
   for (let round = 0; round < 5; round += 1) {
     const { parts } = await callGeminiAgent(key, system, contents);
@@ -783,26 +899,12 @@ async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<Agen
     }
     // Keep the tool loop going so the model can answer with the new information.
     contents.push({ role: 'user', parts: responseParts });
-    if (round === 4) {
-      replyText =
-        replyText ||
-        'I reached the step limit. Tell me to continue, or ask for a smaller change.';
+    if (round === 4 && !replyText) {
+      replyText = 'I reached the step limit. Tell me to continue, or ask for a smaller change.';
     }
   }
 
-  if (!replyText) {
-    const staged = ctx.edits.size;
-    if (staged > 0) replyText = `I staged ${staged} code change${staged === 1 ? '' : 's'}. Open the Code tab to commit and deploy.`;
-    else if (uiChanged) replyText = 'I updated the design in the preview. Publish it when you like it.';
-    else replyText = 'Done.';
-  }
-
-  return {
-    reply: replyText.slice(0, 6000),
-    ui: uiChanged ? ctx.workingUi : null,
-    edits: Array.from(ctx.edits.entries()).map(([filePath, content]) => ({ path: filePath, content })),
-    actions: ctx.actions,
-  };
+  return buildAgentResult(replyText, uiChanged, ctx);
 }
 
 /* ----------------------------------- GitHub ---------------------------------- */
