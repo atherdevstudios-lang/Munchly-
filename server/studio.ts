@@ -565,7 +565,21 @@ ${fileListForPrompt()}`;
 function searchProject(queryInput: string, cwdInput?: string): string {
   const query = queryInput.trim();
   if (!query) return '(empty search)';
-  return runTerminal(`grep -i -n ${JSON.stringify(query)}`, cwdInput).output;
+  const exact = runTerminal(`grep -i -n ${JSON.stringify(query)}`, cwdInput).output;
+  if (exact !== '(no matches)') return exact;
+  // If the full phrase has no match, try each meaningful word on its own.
+  const words = query
+    .split(/[^a-zA-Z0-9_.-]+/)
+    .filter((word) => word.length >= 3 && !['and', 'the', 'for', 'not'].includes(word.toLowerCase()));
+  if (words.length <= 1) return exact;
+  const lines = new Set<string>();
+  for (const word of words.slice(0, 5)) {
+    const part = runTerminal(`grep -i -n ${JSON.stringify(word)}`, cwdInput).output;
+    if (part === '(no matches)') continue;
+    for (const line of part.split('\n')) lines.add(line);
+    if (lines.size >= 40) break;
+  }
+  return lines.size ? Array.from(lines).slice(0, 40).join('\n') : exact;
 }
 
 function truncate(text: string, max: number): string {
