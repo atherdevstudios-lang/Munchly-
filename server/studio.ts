@@ -6,23 +6,21 @@ import { aiConfigured, generateSiteUI, type AiCatalog } from './ai.js';
 import { loadCatalog, readPublished } from './site.js';
 import { sanitizeSiteUI, type SiteUI } from '../shared/site.js';
 
-// Munchly Studio "Freebuff" workspace.
-// It lets a signed-in editor chat with the AI agent, view project files, run safe
-// read-only terminal commands, change the live look/copy, and stage source edits.
+// Munchly Studio "AI" workspace.
+// It lets a signed-in editor chat with the AI agent, view project files, run
+// read-only terminal commands, change the live look/copy, and stage code edits.
+// The AI has full access to the whole project, including the backend.
 // Source edits go live only when the editor commits them to GitHub and Vercel deploys.
 
 const REPO = 'atherdevstudios-lang/Munchly-';
 const BRANCH = 'main';
 
-const PROJECT_ROOTS = ['src', 'server', 'shared', 'api', 'public'];
-const TOP_FILES = ['index.html', 'package.json', 'tsconfig.json', 'vite.config.ts', 'vercel.json', 'app.yaml'];
 const TEXT_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|css|html|json|md|svg|txt|ya?ml)$/i;
-const WRITE_ROOTS = ['src/', 'server/', 'shared/'];
 const MAX_FILE_BYTES = 160_000;
-const MAX_FILES = 700;
+const MAX_FILES = 900;
 const MAX_EDIT_BYTES = 120_000;
-const MAX_COMMIT_EDITS = 12;
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'screens', '.vercel', 'data', 'coverage']);
+const MAX_COMMIT_EDITS = 24;
+const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'screens', '.vercel', 'data', 'coverage', '.studio']);
 
 export interface ProjectFile {
   path: string;
@@ -68,9 +66,9 @@ function walkFiles(relDir: string, out: ProjectFile[]) {
   }
   for (const entry of entries) {
     if (out.length >= MAX_FILES) return;
-    const childRel = `${relDir}/${entry.name}`;
+    const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
       walkFiles(childRel, out);
     } else if (entry.isFile()) {
       if (!TEXT_EXT.test(entry.name)) continue;
@@ -101,18 +99,7 @@ export function listProjectFiles(): ProjectFile[] {
     filesCache = { at: now, files: out };
     return out;
   }
-  for (const top of TOP_FILES) {
-    try {
-      const full = path.join(projectBase(), top);
-      if (existsSync(full) && statSync(full).isFile()) out.push({ path: top, size: statSync(full).size });
-    } catch {
-      // Ignore unreadable files.
-    }
-  }
-  for (const root of PROJECT_ROOTS) {
-    if (existsSync(path.join(projectBase(), root))) walkFiles(root, out);
-  }
-  if (existsSync(path.join(projectBase(), 'insights/src'))) walkFiles('insights/src', out);
+  walkFiles('', out);
   out.sort((a, b) => a.path.localeCompare(b.path));
   filesCache = { at: now, files: out };
   return out;
@@ -124,7 +111,7 @@ function cleanRelPath(input: unknown): string | null {
   if (!rel || rel.length > 240 || rel.includes('\0')) return null;
   if (rel.split('/').some((part) => part === '..' || part === '')) return null;
   const parts = rel.split('/');
-  if (parts.some((part) => part.startsWith('.') || part === 'node_modules' || part === 'dist')) return null;
+  if (parts.some((part) => part.startsWith('.') || SKIP_DIRS.has(part))) return null;
   rel = parts.join('/');
   return rel;
 }
@@ -147,11 +134,10 @@ function readProjectText(rel: string): string | null {
 
 function canWritePath(rel: string): boolean {
   if (!TEXT_EXT.test(rel)) return false;
-  if (!WRITE_ROOTS.some((root) => rel.startsWith(root))) return false;
-  if (rel.split('/').some((part) => part.startsWith('.'))) return false;
-  const existing = findFile(rel);
-  // Existing files must still be text files inside the allowed roots. New files are allowed too.
-  return existing ? true : rel.split('/').length >= 2;
+  if (rel.split('/').some((part) => part.startsWith('.') || SKIP_DIRS.has(part))) return false;
+  if (rel.includes('package-lock')) return false;
+  // Any text file in the project can be changed, frontend and backend alike.
+  return true;
 }
 
 /* --------------------------------- Terminal --------------------------------- */
@@ -231,8 +217,6 @@ function listDirRel(rel: string): string[] | null {
 function normalizeCwd(cwdInput: unknown): string {
   const rel = cleanRelPath(typeof cwdInput === 'string' ? cwdInput : '');
   if (!rel) return '';
-  const top = rel.split('/')[0];
-  if (!PROJECT_ROOTS.includes(top)) return '';
   return isDirectoryRel(rel) ? rel : '';
 }
 
@@ -251,7 +235,6 @@ function resolveTarget(cwd: string, arg: string | undefined): { rel: string; ful
   }
   const rel = parts.join('/');
   if (parts.some((part) => part.startsWith('.') || SKIP_DIRS.has(part))) return null;
-  if (rel && !PROJECT_ROOTS.includes(parts[0]) && !TOP_FILES.includes(rel)) return null;
   const full = rel ? path.join(projectBase(), rel) : projectBase();
   if (full !== projectBase() && !full.startsWith(projectBase() + path.sep)) return null;
   return { rel, full };
@@ -307,7 +290,7 @@ export function runTerminal(
       return {
         cwd,
         output: [
-          'Freebuff terminal - safe project commands:',
+          'AI terminal - project commands:',
           '  ls [folder]            list files and folders',
           '  cd <folder>            change folder (cd .. goes up)',
           '  pwd                    show current folder',
@@ -327,7 +310,7 @@ export function runTerminal(
     case 'pwd':
       return { output: `/${cwd}`, cwd };
     case 'whoami':
-      return { output: 'freebuff', cwd };
+      return { output: 'ai', cwd };
     case 'date':
       return { output: new Date().toUTCString(), cwd };
     case 'echo':
@@ -497,7 +480,7 @@ const TOOL_DECLARATIONS = [
   {
     name: 'run_command',
     description:
-      'Run a safe read-only terminal command in the project: ls, cd, pwd, cat, head, tail, wc, grep, find, tree, echo, date, help.',
+      'Run a read-only terminal command in the whole project: ls, cd, pwd, cat, head, tail, wc, grep, find, tree, echo, date, help.',
     parameters: { type: 'OBJECT', properties: { command: { type: 'STRING' } }, required: ['command'] },
   },
   {
@@ -509,7 +492,7 @@ const TOOL_DECLARATIONS = [
   {
     name: 'edit_file',
     description:
-      'Stage a source code change by sending the full new content of an existing text file, or of a new file under src/, server/ or shared/. The user commits and deploys staged edits from the Code tab.',
+      'Stage a code change by sending the full new content of any text file in the project, including frontend files in src/, backend files in server/ and api/, shared code, configs and the Insights app under insights/. The user commits and deploys staged edits from the Code tab.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -531,23 +514,25 @@ function fileListForPrompt(): string {
 
 function buildAgentSystemPrompt(current: SiteUI, catalog: AiCatalog): string {
   const restaurantIds = catalog.restaurants.map((item) => item.id).join(', ');
-  return `You are "Freebuff", the coding agent inside Munchly Studio for the Munchly food delivery website. You have the same core tools as Freebuff: chat, read files, edit code, run a terminal, and change the site design.
+  return `You are "AI", the full-power coding agent inside Munchly Studio for the Munchly food delivery website. You can chat, read files, edit code, run a read-only terminal, and change the site design. You have full access to the whole project and can change any part of it, including the frontend, the backend and the database code.
 
 Project:
 - React + Vite frontend in src/ (pages in src/pages, components in src/components, styles in src/styles).
 - Express API in server/ and api/ (Vercel serverless). Shared helpers in shared/.
+- The Insights dashboard lives in insights/.
+- Build and config files sit at the project root (package.json, vite.config.ts, vercel.json).
 - The site look and visible copy live in a SiteUI config in the database. The user can publish it to the live site on Vercel.
 
 Tools:
 - Always use your tools when the user asks about the code or wants a change. Do not ask the user for internal ids, file paths or slot keys. You can find them yourself with the tools.
 - Use list_files, read_file, search_files and run_command to inspect the project before you answer questions about the code.
 - Use change_design when the user wants a look or copy change, or to edit restaurant and dish names, prices, descriptions and pictures. Pass the user's request in plain words as the request field. It updates the preview at once.
-- Use edit_file only for real source code changes. edit_file stages the full new file content. The user then commits and deploys it from the Code tab. Tell the user what you staged.
+- Use edit_file for any code change, frontend or backend. You may edit any text file in the project, including server/, api/, insights/ and config files. edit_file stages the full new file content. The user then commits and deploys it from the Code tab. Tell the user what you staged.
 - Never claim you ran a build or deployed code. Builds run on Vercel after the user commits. Do not say you changed files unless you staged them with edit_file.
 
 Style:
 - Use simple English. Short sentences. No jargon.
-- You may only stage source files under src/, server/ or shared/.
+- You have full power to stage any text file in the project. Do not touch secrets or environment files.
 - Do not ask for secrets or tokens. Do not print tokens.
 - When a question needs no change, answer it directly and briefly.
 - Keep answers short, clear and practical.
@@ -655,7 +640,7 @@ async function runAgentTool(
     const content = typeof args.content === 'string' ? args.content : '';
     if (!rel || !canWritePath(rel)) {
       okAction(`Could not edit ${String(args.path ?? 'file')}`, false);
-      return { error: 'You can only edit text files under src/, server/ or shared/.' };
+      return { error: 'This file cannot be edited. Use a text file in the project, not a secret or local file.' };
     }
     if (!content.trim()) {
       okAction(`Skipped empty edit for ${rel}`, false);
@@ -698,7 +683,7 @@ async function callGeminiAgent(
       },
     );
   } catch {
-    throw new Error('The Freebuff agent did not answer in time. Please try again.');
+    throw new Error('The AI agent did not answer in time. Please try again.');
   }
   const text = await res.text();
   if (!res.ok) {
@@ -709,7 +694,7 @@ async function callGeminiAgent(
     } catch {
       // Keep the generic message.
     }
-    throw new Error(`The Freebuff agent could not answer: ${upstream}`.slice(0, 240));
+    throw new Error(`The AI agent could not answer: ${upstream}`.slice(0, 240));
   }
   const data = JSON.parse(text) as {
     candidates?: Array<{ content?: { parts?: GeminiPart[] }; finishReason?: string }>;
@@ -741,7 +726,7 @@ async function callOpenRouterAgent(
     headers: {
       Authorization: `Bearer ${key}`,
       'Content-Type': 'application/json',
-      'X-Title': 'Munchly Studio Freebuff',
+      'X-Title': 'Munchly Studio AI',
     },
     body: JSON.stringify({
       model,
@@ -798,7 +783,7 @@ function buildAgentResult(replyText: string, uiChanged: boolean, ctx: {
 
 async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<AgentResult> {
   const key = (process.env.GEMINI_API_KEY || '').trim();
-  if (!key) throw new Error('Freebuff is not set up yet. Add GEMINI_API_KEY to the server environment.');
+  if (!key) throw new Error('AI is not set up yet. Add GEMINI_API_KEY to the server environment.');
   const published = (await readPublished()).ui;
   const catalog = await loadCatalog();
   const workingUi = sanitizeSiteUI(uiInput, published, catalog);
@@ -824,7 +809,7 @@ async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<Agen
       { role: 'system', content: system },
       ...messages.map((message) => ({ role: message.role, content: message.content })),
     ];
-    for (let round = 0; round < 5; round += 1) {
+    for (let round = 0; round < 8; round += 1) {
       let step: { content: string; toolCalls: OpenAiToolCall[] } | null = null;
       let lastError = '';
       for (const candidate of [model, ...models]) {
@@ -834,15 +819,15 @@ async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<Agen
           break;
         } catch (error) {
           const status = (error as Error & { status?: number }).status;
-          lastError = error instanceof Error ? error.message : 'The Freebuff agent failed.';
+          lastError = error instanceof Error ? error.message : 'The AI agent failed.';
           if (status === 401 || status === 402 || status === 403) {
             throw new Error('The AI key was rejected. Check GEMINI_API_KEY on the server.');
           }
           if (status === 404) continue; // Try the next model.
-          throw new Error(`The Freebuff agent could not answer: ${lastError}`.slice(0, 240));
+          throw new Error(`The AI agent could not answer: ${lastError}`.slice(0, 240));
         }
       }
-      if (!step) throw new Error(`The Freebuff agent could not answer: ${lastError || 'request failed'}`.slice(0, 240));
+      if (!step) throw new Error(`The AI agent could not answer: ${lastError || 'request failed'}`.slice(0, 240));
       if (step.content) replyText = step.content;
       if (step.toolCalls.length === 0) break;
 
@@ -868,7 +853,7 @@ async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<Agen
         }
         chat.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 20_000) });
       }
-      if (round === 4 && !replyText) {
+      if (round === 7 && !replyText) {
         replyText = 'I reached the step limit. Tell me to continue, or ask for a smaller change.';
       }
     }
@@ -880,7 +865,7 @@ async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<Agen
     parts: [{ text: message.content }],
   }));
 
-  for (let round = 0; round < 5; round += 1) {
+  for (let round = 0; round < 8; round += 1) {
     const { parts } = await callGeminiAgent(key, system, contents);
     const calls = parts.filter((part) => part.functionCall?.name);
     const text = parts
@@ -913,7 +898,7 @@ async function runAgent(messages: AgentMessage[], uiInput: SiteUI): Promise<Agen
     }
     // Keep the tool loop going so the model can answer with the new information.
     contents.push({ role: 'user', parts: responseParts });
-    if (round === 4 && !replyText) {
+    if (round === 7 && !replyText) {
       replyText = 'I reached the step limit. Tell me to continue, or ask for a smaller change.';
     }
   }
@@ -1013,7 +998,7 @@ async function commitFilesToGitHub(edits: Array<{ path: string; content: string 
 
 /* ----------------------------------- Routes ---------------------------------- */
 
-const SIGN_IN = 'Please sign in to use Freebuff.';
+const SIGN_IN = 'Please sign in to use AI.';
 
 export function registerStudioRoutes(app: Express) {
   app.get('/api/studio/files', async (req, res) => {
@@ -1046,7 +1031,7 @@ export function registerStudioRoutes(app: Express) {
     const user = await getSessionUser(req);
     if (!user) return res.status(401).json({ error: SIGN_IN });
     if (!aiConfigured()) {
-      return res.status(503).json({ error: 'Freebuff is not set up yet. Add GEMINI_API_KEY to the server environment.' });
+      return res.status(503).json({ error: 'AI is not set up yet. Add GEMINI_API_KEY to the server environment.' });
     }
     const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
     const messages: AgentMessage[] = [];
@@ -1059,7 +1044,7 @@ export function registerStudioRoutes(app: Express) {
       }
     }
     if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
-      return res.status(400).json({ error: 'Type a message for Freebuff first.' });
+      return res.status(400).json({ error: 'Type a message for AI first.' });
     }
     const uiInput = (req.body?.ui && typeof req.body.ui === 'object' ? req.body.ui : {}) as SiteUI;
     try {
@@ -1067,7 +1052,7 @@ export function registerStudioRoutes(app: Express) {
       res.setHeader('Cache-Control', 'no-store');
       return res.json({ ok: true, ...result });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Freebuff failed. Please try again.';
+      const message = error instanceof Error ? error.message : 'AI failed. Please try again.';
       return res.status(502).json({ error: message.slice(0, 260) });
     }
   });
@@ -1089,7 +1074,7 @@ export function registerStudioRoutes(app: Express) {
       const rel = cleanRelPath((item as { path?: unknown }).path);
       const content = (item as { content?: unknown }).content;
       if (!rel || !canWritePath(rel) || typeof content !== 'string') {
-        return res.status(400).json({ error: 'Only text files under src/, server/ or shared/ can be committed.' });
+        return res.status(400).json({ error: 'Only text files in the project can be committed.' });
       }
       if (content.length > MAX_EDIT_BYTES) {
         return res.status(400).json({ error: `${rel} is too large to commit (max 120000 characters).` });
@@ -1102,7 +1087,7 @@ export function registerStudioRoutes(app: Express) {
     }
     const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim().replace(/\s+/g, ' ') : '';
     const base = rawMessage ? rawMessage.slice(0, 80) : 'Update site code from Munchly Studio';
-    const message = `${base}\n\nEdited in Munchly Studio with Freebuff.`;
+    const message = `${base}\n\nEdited in Munchly Studio with AI.`;
     try {
       const result = await commitFilesToGitHub(edits, message, token);
       return res.json({

@@ -1,15 +1,15 @@
-// Build the source-file snapshot that Munchly Studio's Freebuff workspace reads.
+// Build the source-file snapshot that Munchly Studio's AI workspace reads.
 // Vercel bundles server code, so the studio needs its own copy of the source tree.
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+// The AI has full access, so the snapshot covers the whole project: frontend, backend,
+// Insights and config files.
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const base = process.cwd();
-const roots = ['src', 'server', 'shared', 'api', 'public', 'insights/src'];
-const topFiles = ['index.html', 'package.json', 'tsconfig.json', 'vite.config.ts', 'vercel.json', 'app.yaml'];
 const textExt = /\.(ts|tsx|js|jsx|mjs|cjs|css|html|json|md|svg|txt|ya?ml)$/i;
-const skipDirs = new Set(['node_modules', 'dist', '.git', 'screens', '.vercel', 'data', 'coverage']);
+const skipDirs = new Set(['node_modules', 'dist', '.git', 'screens', '.vercel', 'data', 'coverage', '.studio']);
 const maxFileBytes = 160_000;
-const maxFiles = 700;
+const maxFiles = 900;
 
 const files = {};
 
@@ -23,9 +23,9 @@ function walk(relDir) {
   }
   for (const entry of entries) {
     if (Object.keys(files).length >= maxFiles) return;
-    const childRel = `${relDir}/${entry.name}`;
+    const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      if (skipDirs.has(entry.name)) continue;
+      if (entry.name.startsWith('.') || skipDirs.has(entry.name)) continue;
       walk(childRel);
     } else if (entry.isFile()) {
       if (!textExt.test(entry.name)) continue;
@@ -37,13 +37,7 @@ function walk(relDir) {
   }
 }
 
-for (const top of topFiles) {
-  const full = path.join(base, top);
-  if (existsSync(full) && statSync(full).isFile()) files[top] = readFileSync(full, 'utf8');
-}
-for (const root of roots) {
-  if (existsSync(path.join(base, root))) walk(root);
-}
+walk('');
 
 const sorted = Object.fromEntries(Object.keys(files).sort().map((key) => [key, files[key]]));
 const outDir = path.join(base, '.studio');

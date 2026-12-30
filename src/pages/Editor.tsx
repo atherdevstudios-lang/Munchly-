@@ -39,7 +39,7 @@ type PreviewPage = '/' | '/restaurants' | '/restaurant/dosa-junction';
 type NarrowView = 'edit' | 'preview';
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
-  { id: 'freebuff', label: 'Freebuff', icon: Bot },
+  { id: 'freebuff', label: 'AI', icon: Bot },
   { id: 'colours', label: 'Colours', icon: Palette },
   { id: 'style', label: 'Style', icon: SlidersHorizontal },
   { id: 'text', label: 'Text', icon: Type },

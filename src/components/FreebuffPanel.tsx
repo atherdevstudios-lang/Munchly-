@@ -62,8 +62,8 @@ interface Props {
 
 const CHAT_PROMPTS = [
   'Make it a dark luxury theme with gold accents',
+  'Add a backend endpoint in server/ that returns the menu count',
   'Where is the order total calculated?',
-  'List the files in src/pages',
   'Make all pizzas 20% cheaper',
   'Add a comment at the top of src/lib/format.ts',
 ];
@@ -80,7 +80,7 @@ function formatBytes(size: number): string {
 }
 
 const GREETING =
-  'Hi, I am Freebuff. I can chat with you, read the site files, run safe terminal commands, change the design in the preview, and stage code edits. Ask me anything about the site.';
+  'Hi, I am AI. I have full power over the whole project. I can read and change frontend and backend files, run terminal commands, change the design in the preview, and stage code edits. Ask me anything about the site.';
 
 export default function FreebuffPanel({
   user,
@@ -122,7 +122,7 @@ export default function FreebuffPanel({
   const [commitNote, setCommitNote] = useState<{ text: string; error?: boolean; url?: string } | null>(null);
 
   const [termLines, setTermLines] = useState<TerminalLine[]>([
-    { id: 'banner-1', kind: 'out', text: 'Freebuff terminal · project root · type help for commands' },
+    { id: 'banner-1', kind: 'out', text: 'AI terminal · project root · type help for commands' },
   ]);
   const [termInput, setTermInput] = useState('');
   const [termCwd, setTermCwd] = useState('');
@@ -180,7 +180,7 @@ export default function FreebuffPanel({
   const sendChat = async (textOverride?: string) => {
     const text = (textOverride ?? chatInput).trim();
     if (!text || chatBusy) return;
-    if (!requireSignIn('Sign in to use Freebuff and publish changes.')) return;
+    if (!requireSignIn('Sign in to use AI and publish changes.')) return;
     setChatError(null);
     const userMsg: ChatMessage = { id: newId('u'), role: 'user', content: text };
     const nextMessages = [...messages, userMsg];
@@ -221,7 +221,7 @@ export default function FreebuffPanel({
       };
       setMessages((prev) => [...prev, assistant]);
     } catch (error) {
-      setChatError(error instanceof Error ? error.message : 'Freebuff failed. Please try again.');
+      setChatError(error instanceof Error ? error.message : 'AI failed. Please try again.');
     } finally {
       setChatBusy(false);
     }
@@ -355,7 +355,7 @@ export default function FreebuffPanel({
       setTermInput('');
       return;
     }
-    if (!requireSignIn('Sign in to use the Freebuff terminal.')) return;
+    if (!requireSignIn('Sign in to use the AI terminal.')) return;
     setTermInput('');
     setTermHistory((prev) => [command, ...prev].slice(0, 40));
     setTermHistoryIndex(-1);
@@ -427,12 +427,12 @@ export default function FreebuffPanel({
       <div className="fb-wall-icon">
         <Sparkles size={20} />
       </div>
-      <strong>Sign in to use Freebuff</strong>
+      <strong>Sign in to use AI</strong>
       <span>{text}</span>
       <button
         type="button"
         className="studio-btn studio-btn--primary"
-        onClick={() => openAuth('Sign in to use Freebuff and publish changes.')}
+        onClick={() => openAuth('Sign in to use AI and publish changes.')}
       >
         Sign in
       </button>
@@ -441,7 +441,7 @@ export default function FreebuffPanel({
 
   return (
     <div className="fb-root">
-      <div className="fb-tabs" role="tablist" aria-label="Freebuff tools">
+      <div className="fb-tabs" role="tablist" aria-label="AI tools">
         <button
           type="button"
           role="tab"
@@ -485,13 +485,13 @@ export default function FreebuffPanel({
         </button>
         <span className="fb-status" title={githubEnabled ? 'Code deploy is set up' : 'Add GITHUB_TOKEN on Vercel to commit code'}>
           <span className={`studio-dot ${githubEnabled ? '' : 'fb-dot--off'}`} />
-          Freebuff
+          AI
         </span>
       </div>
 
       {aiEnabled === false ? (
         <div className="studio-ai-error fb-gap">
-          Freebuff is not set up on this server yet. Add GEMINI_API_KEY in Vercel → Settings → Environment Variables,
+          AI is not set up on this server yet. Add GEMINI_API_KEY in Vercel → Settings → Environment Variables,
           then redeploy.
         </div>
       ) : null}
@@ -548,11 +548,11 @@ export default function FreebuffPanel({
                   <Sparkles size={12} />
                 </span>
                 <div className="fb-msg-body">
-                  <div className="fb-typing" aria-label="Freebuff is working">
+                  <div className="fb-typing" aria-label="AI is working">
                     <span />
                     <span />
                     <span />
-                    <em>Freebuff is working…</em>
+                    <em>AI is working…</em>
                   </div>
                 </div>
               </div>
@@ -564,11 +564,11 @@ export default function FreebuffPanel({
 
           {!user && !authLoading ? (
             <div className="studio-signin-box fb-gap">
-              <span>Sign in to use Freebuff and publish changes to the live site.</span>
+              <span>Sign in to use AI and publish changes to the live site.</span>
               <button
                 type="button"
                 className="studio-btn studio-btn--ghost"
-                onClick={() => openAuth('Sign in to use Freebuff and publish changes.')}
+                onClick={() => openAuth('Sign in to use AI and publish changes.')}
               >
                 Sign in
               </button>
@@ -596,7 +596,7 @@ export default function FreebuffPanel({
               value={chatInput}
               rows={2}
               maxLength={1200}
-              placeholder="Ask Freebuff to change the design, edit code, or explain the site…"
+              placeholder="Ask AI to change the design, edit backend or frontend code, or explain the site…"
               onChange={(event) => setChatInput(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
@@ -693,7 +693,7 @@ export default function FreebuffPanel({
                 <div className="fb-empty">
                   <Code2 size={22} />
                   <strong>View and edit the site code</strong>
-                  <span>Pick a file above. Ask Freebuff in Chat to stage code changes too.</span>
+                  <span>Pick a file above. Ask AI in Chat to stage code changes too.</span>
                 </div>
               )}
 
@@ -705,7 +705,7 @@ export default function FreebuffPanel({
                   <em>{stagedCount}</em>
                 </div>
                 {stagedCount === 0 ? (
-                  <p className="fb-hint">No staged edits yet. Stage an edit above, or ask Freebuff to change code.</p>
+                  <p className="fb-hint">No staged edits yet. Stage an edit above, or ask AI to change code.</p>
                 ) : (
                   <>
                     <div className="fb-staged-list">
@@ -776,7 +776,7 @@ export default function FreebuffPanel({
       {subTab === 'terminal' ? (
         <div className="fb-pane fb-term-pane">
           {!user && !authLoading ? (
-            renderSignInWall('The Freebuff terminal is for signed-in editors.')
+            renderSignInWall('The AI terminal is for signed-in editors.')
           ) : (
             <>
               <div className="fb-term-head">
@@ -785,7 +785,7 @@ export default function FreebuffPanel({
                   <i />
                   <i />
                 </span>
-                <span>freebuff terminal</span>
+                <span>AI terminal</span>
                 <button
                   type="button"
                   className="fb-icon-btn"
@@ -805,7 +805,7 @@ export default function FreebuffPanel({
                   <div key={line.id} className={`fb-line fb-line--${line.kind}`}>
                     {line.kind === 'cmd' ? (
                       <>
-                        <span className="fb-prompt">freebuff ~/{termCwd}</span>
+                        <span className="fb-prompt">ai ~/{termCwd}</span>
                         <span className="fb-dollar">$</span>
                         <span>{line.text}</span>
                       </>
@@ -820,7 +820,7 @@ export default function FreebuffPanel({
                   </div>
                 ) : null}
                 <div className="fb-term-input-row">
-                  <span className="fb-prompt">freebuff ~/{termCwd}</span>
+                  <span className="fb-prompt">ai ~/{termCwd}</span>
                   <span className="fb-dollar">$</span>
                   <input
                     ref={termInputRef}
@@ -838,8 +838,8 @@ export default function FreebuffPanel({
                 <div ref={termEndRef} />
               </div>
               <p className="fb-hint fb-term-hint">
-                Safe read-only terminal: ls, cd, cat, grep, find, tree, wc, head, tail. Build commands run on Vercel
-                after you deploy code.
+                Read-only terminal for the whole project: ls, cd, cat, grep, find, tree, wc, head, tail. Build commands
+                run on Vercel after you deploy code.
               </p>
             </>
           )}
