@@ -30,9 +30,32 @@ export interface ProjectFile {
 }
 
 let filesCache: { at: number; files: ProjectFile[] } | null = null;
+let packCache: Record<string, string> | null | undefined;
 
 function projectBase(): string {
   return process.cwd();
+}
+
+// Vercel bundles only the server code, so the studio reads a source snapshot that
+// the build writes to .studio/sources.json and Vercel includes with the function.
+function readPack(): Record<string, string> | null {
+  if (packCache !== undefined) return packCache;
+  const packPath = path.join(projectBase(), '.studio', 'sources.json');
+  if (!existsSync(packPath)) {
+    packCache = null;
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(packPath, 'utf8')) as unknown;
+    packCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, string>) : null;
+  } catch {
+    packCache = null;
+  }
+  return packCache;
+}
+
+function deployedPack(): Record<string, string> | null {
+  return process.env.VERCEL ? readPack() : null;
 }
 
 function walkFiles(relDir: string, out: ProjectFile[]) {
@@ -68,6 +91,16 @@ export function listProjectFiles(): ProjectFile[] {
   const now = Date.now();
   if (filesCache && now - filesCache.at < 20_000) return filesCache.files;
   const out: ProjectFile[] = [];
+  const pack = deployedPack();
+  if (pack) {
+    for (const [filePath, content] of Object.entries(pack)) {
+      if (typeof content !== 'string') continue;
+      out.push({ path: filePath, size: Buffer.byteLength(content, 'utf8') });
+    }
+    out.sort((a, b) => a.path.localeCompare(b.path));
+    filesCache = { at: now, files: out };
+    return out;
+  }
   for (const top of TOP_FILES) {
     try {
       const full = path.join(projectBase(), top);
@@ -101,6 +134,8 @@ function findFile(rel: string): ProjectFile | null {
 }
 
 function readProjectText(rel: string): string | null {
+  const pack = deployedPack();
+  if (pack) return Object.prototype.hasOwnProperty.call(pack, rel) && typeof pack[rel] === 'string' ? pack[rel] : null;
   const file = findFile(rel);
   if (!file) return null;
   try {

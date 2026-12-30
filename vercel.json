@@ -4,7 +4,7 @@
   "functions": {
     "api/index.ts": {
       "maxDuration": 60,
-      "includeFiles": "{src,server,shared,insights/src,api}/**,{index.html,package.json,tsconfig.json,vite.config.ts,vercel.json,app.yaml}"
+      "includeFiles": ".studio/sources.json"
     }
   },
   "rewrites": [
