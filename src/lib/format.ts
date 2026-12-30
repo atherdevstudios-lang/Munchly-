@@ -96,5 +96,3 @@ export function dateShort(iso: string): string {
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
-
-// Freebuff studio commit check.
