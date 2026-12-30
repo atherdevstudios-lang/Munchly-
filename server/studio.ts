@@ -181,19 +181,59 @@ function tokenize(line: string): string[] {
   return tokens;
 }
 
+function isDirectoryRel(rel: string): boolean {
+  if (!rel) return true;
+  const pack = deployedPack();
+  if (pack) return Object.keys(pack).some((key) => key.startsWith(`${rel}/`));
+  try {
+    return statSync(path.join(projectBase(), rel)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function existsRel(rel: string): boolean {
+  if (!rel) return true;
+  const pack = deployedPack();
+  if (pack) return Object.prototype.hasOwnProperty.call(pack, rel) || isDirectoryRel(rel);
+  try {
+    statSync(path.join(projectBase(), rel));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function listDirRel(rel: string): string[] | null {
+  const pack = deployedPack();
+  if (pack) {
+    const prefix = rel ? `${rel}/` : '';
+    const dirs = new Set<string>();
+    const names: string[] = [];
+    for (const key of Object.keys(pack)) {
+      if (!key.startsWith(prefix)) continue;
+      const rest = key.slice(prefix.length);
+      if (rest.includes('/')) dirs.add(`${rest.split('/')[0]}/`);
+      else names.push(rest);
+    }
+    return [...Array.from(dirs).sort(), ...names.sort()];
+  }
+  try {
+    return readdirSync(path.join(projectBase(), rel), { withFileTypes: true })
+      .filter((entry) => !entry.name.startsWith('.') && !SKIP_DIRS.has(entry.name) && !entry.name.includes('package-lock'))
+      .map((entry) => `${entry.name}${entry.isDirectory() ? '/' : ''}`)
+      .sort();
+  } catch {
+    return null;
+  }
+}
+
 function normalizeCwd(cwdInput: unknown): string {
   const rel = cleanRelPath(typeof cwdInput === 'string' ? cwdInput : '');
   if (!rel) return '';
-  try {
-    const full = path.join(projectBase(), rel);
-    if (!full.startsWith(projectBase())) return '';
-    if (!statSync(full).isDirectory()) return '';
-    const top = rel.split('/')[0];
-    if (!PROJECT_ROOTS.includes(top)) return '';
-    return rel;
-  } catch {
-    return '';
-  }
+  const top = rel.split('/')[0];
+  if (!PROJECT_ROOTS.includes(top)) return '';
+  return isDirectoryRel(rel) ? rel : '';
 }
 
 function resolveTarget(cwd: string, arg: string | undefined): { rel: string; full: string } | null {
@@ -296,28 +336,17 @@ export function runTerminal(
       return { output: '', cwd };
     case 'ls': {
       const target = resolveTarget(cwd, args[0]);
-      if (!target) return fail('ls: folder not found');
-      try {
-        const stat = statSync(target.full);
-        if (stat.isFile()) return { output: target.rel, cwd };
-        const entries = readdirSync(target.full, { withFileTypes: true })
-          .filter((entry) => !entry.name.startsWith('.') && !SKIP_DIRS.has(entry.name) && !entry.name.includes('package-lock'))
-          .map((entry) => `${entry.name}${entry.isDirectory() ? '/' : ''}`)
-          .sort();
-        return { output: entries.length ? entries.join('  ') : '(empty)', cwd };
-      } catch {
-        return fail(`ls: cannot open ${args[0] || '.'}`);
-      }
+      if (!target || !existsRel(target.rel)) return fail(`ls: cannot open ${args[0] || '.'}`);
+      if (!isDirectoryRel(target.rel)) return { output: target.rel, cwd };
+      const entries = listDirRel(target.rel);
+      if (entries === null) return fail(`ls: cannot open ${args[0] || '.'}`);
+      return { output: entries.length ? entries.join('  ') : '(empty)', cwd };
     }
     case 'cd': {
       const target = resolveTarget(cwd, args[0] || '');
       if (!target) return fail(`cd: no such folder: ${args[0] || ''}`);
-      try {
-        if (!statSync(target.full).isDirectory()) return fail(`cd: not a folder: ${args[0]}`);
-        return { output: '', cwd: target.rel };
-      } catch {
-        return fail(`cd: no such folder: ${args[0] || ''}`);
-      }
+      if (!isDirectoryRel(target.rel)) return fail(`cd: not a folder: ${args[0] || ''}`);
+      return { output: '', cwd: target.rel };
     }
     case 'cat':
     case 'head':
@@ -396,13 +425,7 @@ export function runTerminal(
     case 'ls-tree': {
       const target = resolveTarget(cwd, args[0]);
       if (!target) return fail('tree: folder not found');
-      let isDir = false;
-      try {
-        isDir = statSync(target.full).isDirectory();
-      } catch {
-        isDir = false;
-      }
-      if (!isDir) return fail(`tree: not a folder: ${args[0] || '.'}`);
+      if (!isDirectoryRel(target.rel)) return fail(`tree: not a folder: ${args[0] || '.'}`);
       return { output: formatTree(target.rel, 0).join('\n'), cwd };
     }
     case 'npm':
